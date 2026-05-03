@@ -153,6 +153,21 @@ class ItecApp(tk.Tk):
         )
         self.status_label.grid(row=row, column=col, sticky="ew", padx=5, pady=5)
 
+        # Local / Remote
+        row +=1 ; col = 0
+        ttk.Button(section, text="GO LOCAL", command=self.control.go_local).grid(row=row, column=col, sticky="we", **pad)
+        self.remote_label = tk.Label(
+            section,
+            text="LOCAL",
+            bg="green",
+            fg="black",
+            width=10,
+            relief="groove"
+        )
+        col += 1
+        self.remote_label.grid(row=row, column=col, padx=5, pady=5)
+
+
 
         # -------NEW SECTION-------------------------------------------------------------------------
         section = tk.Frame(self, bg="#f0f0f0", padx=10, pady=10, borderwidth=2, relief="groove")
@@ -281,21 +296,6 @@ class ItecApp(tk.Tk):
         row = 0
         col = 0
         # -------------------------------------------------------------------------------------------
-
-        # Local / Remote
-        row +=1 ; col = 0
-        ttk.Button(section, text="GO LOCAL", command=self.control.go_local).grid(row=row, column=col, sticky="we", **pad)
-        self.remote_label = tk.Label(
-            section,
-            text="LOCAL",
-            bg="green",
-            fg="black",
-            width=10,
-            relief="groove"
-        )
-        col += 1
-        self.remote_label.grid(row=row, column=col, padx=5, pady=5)
-
         # Safety limits block
         row +=1 ; col = 0
         ttk.Label(section, text="Safety Limits").grid(row=row, column=col, columnspan=2, sticky="w", padx=5)
