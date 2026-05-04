@@ -1,0 +1,9 @@
+{
+    "limits": {
+        "v_min": 50.4,
+        "v_max": 61.6,
+        "i_min": 22.5,
+        "i_max": 27.5
+    },
+    "safety_enabled": false
+}

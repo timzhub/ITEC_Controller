@@ -1,0 +1,9 @@
+{
+    "limits": {
+        "v_min": null,
+        "v_max": null,
+        "i_min": null,
+        "i_max": null
+    },
+    "safety_enabled": false
+}
