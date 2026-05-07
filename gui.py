@@ -4,21 +4,24 @@ import tkinter.font as tkfont
 from tkinter import ttk
 from tkinter import messagebox
 import time
+import threading
 import traceback
 import winsound
 
 from control import ControlManager
 
-
-POLL_MS = 3000  # 3 second
-
+POLL_MS = 2000  # mSecs
+INTERMSG_DELAY = 0.5 # secs
 
 class ItecApp(tk.Tk):
     def __init__(self, control: ControlManager):
         super().__init__()
+
         self.control = control
         self.control.gui = self   # allow control to disable external control
         self.protocol("WM_DELETE_WINDOW", self.on_exit)
+
+        self.active_itec = list(self.control.itec_map.keys())[1]   # default selection
 
         self.title("Single ITEC Controller")
         self.resizable(False, False)
@@ -31,7 +34,7 @@ class ItecApp(tk.Tk):
 
         # Polling starts only after user selects a real ITEC
         self.polling_started = False
-
+        self.poll_gen = 0
         # -------------------------------
         # External Control State
         # -------------------------------
@@ -40,14 +43,12 @@ class ItecApp(tk.Tk):
 
         self._build_vars()
         self._build_widgets()
-        self._load_initial_limits()
         self.start_time = time.time()
         self._update_clock()
 
     def on_exit(self):
         try:
-            # Return supply to LOCAL mode
-            self.control.driver.go_local()
+            self.control.driver.disconnect()
         except Exception:
             pass
 
@@ -92,47 +93,23 @@ class ItecApp(tk.Tk):
         self.iset_pos_entry_var = tk.StringVar()
         self.iset_neg_entry_var = tk.StringVar()
 
-        self.safety_enabled_var = tk.BooleanVar(value=self.control.safety_enabled)
-
-        self.vmin_var = tk.StringVar()
-        self.vmax_var = tk.StringVar()
-        self.imin_var = tk.StringVar()
-        self.imax_var = tk.StringVar()
-
-        self.safety_banner_var = tk.StringVar(value="Safety OFF")
-
         # Connection status  and time
         self.status_var = tk.StringVar(value="Status: Idle")
         self.time_var = tk.StringVar(value="--:--:--")
-
+        self.conn_state_var = tk.StringVar(value="Disconnected")
+        self.poll_gen = 0
     # --- Layout ---
 
     def _build_widgets(self):
         pad = dict(padx=5, pady=3)
+        section_row = 0
 
         # -------NEW SECTION-------------------------------------------------------------------------
         section = tk.Frame(self, bg="#f0f0f0", padx=10, pady=10, borderwidth=2, relief="groove")
-        section.grid(row=0, column=0, sticky="nsew") # within the window
+        section.grid(row=section_row, column=0, sticky="nsew") # within the window
         row = 0 ; col = 0 # within this section
         # -------------------------------------------------------------------------------------------
 
-        # Safety banner
-        self.safety_banner = tk.Label(
-            section,
-            textvariable=self.safety_banner_var,
-            bg="yellow",
-            fg="black",
-            font=("TkDefaultFont", 12, "bold"),
-        )
-        self.safety_banner.grid(row=row, column=col, columnspan=4, sticky="ew", padx=5, pady=5)
-        # Clear fault button
-        row +=1 ; col = 0
-        ttk.Button(section, text="Clear Fault", command=self.on_clear_fault).grid(
-            row=row, column=col, columnspan=3, sticky="we", padx=5, pady=5
-        )
-
-        # ITEC selector
-        row += 1; col = 0
         ttk.Label(section, text="ITEC:").grid(row=row, column=col, sticky="e", **pad)
         self.itec_dropdown = ttk.Combobox(
             section,
@@ -156,30 +133,36 @@ class ItecApp(tk.Tk):
         )
         self.status_label.grid(row=row, column=col, sticky="ew", padx=5, pady=5)
 
-        # Local / Remote
+        # Elapsed time
+        col += 1
+        ttk.Label(section, textvariable=self.time_var, font=("Arial", 14)).grid(row=row, column=col)
+
+        # Connection status and control
         row +=1 ; col = 0
-        ttk.Button(section, text="GO LOCAL", command=self.control.go_local).grid(row=row, column=col, sticky="we", **pad)
-        self.remote_label = tk.Label(
+        ttk.Button(section, text="Connect", command=self.on_connect).grid(row=row, column=col, sticky="we", **pad)
+
+        col +=1
+        ttk.Button(section, text="Disconnect", command=self.on_disconnect).grid(row=row, column=col, sticky="we", **pad)
+        col +=1
+
+        self.connect_label = tk.Label(
             section,
-            text="LOCAL",
-            bg="green",
+            textvariable=self.conn_state_var,
+            bg="White",
             fg="black",
             width=10,
             relief="groove"
         )
-        col += 1
-        self.remote_label.grid(row=row, column=col, padx=5, pady=5)
-        # Elapsed time
-        col += 1
-        ttk.Label(section, textvariable=self.time_var, font=("Arial", 14)).grid(row=row, column=col)
+        self.connect_label.grid(row=row, column=col, padx=5, pady=5)
+
         # -------NEW SECTION-------------------------------------------------------------------------
+        section_row +=1
         section = tk.Frame(self, bg="#f0f0f0", padx=10, pady=10, borderwidth=2, relief="groove")
-        section.grid(row=1, column=0, sticky="nsew") # within the window
+        section.grid(row=section_row, column=0, sticky="nsew") # within the window
         row = 0 ; col = 0 # within this section
         # -------------------------------------------------------------------------------------------
 
         # Live readings (use realtime font)
-        row +=1 ; col = 0
         ttk.Label(section, text="Voltage (V):", font=self.data_font).grid(row=row, column=col, sticky="e", **pad)
         col += 1
         ttk.Label(section, textvariable=self.volt_var, font=self.data_font).grid(
@@ -199,9 +182,11 @@ class ItecApp(tk.Tk):
         )
 
         # -------NEW SECTION-------------------------------------------------------------------------
+        section_row += 1
         section = tk.Frame(self, bg="#f0f0f0", padx=10, pady=10, borderwidth=2, relief="groove")
-        section.grid(row=2, column=0, sticky="nsew") # within the window
-        row = 0 ; col = 0 # within this section
+        section.grid(row=section_row, column=0, sticky="nsew")  # within the window
+        row = 0;
+        col = 0  # within this section
         # -------------------------------------------------------------------------------------------
 
         # Font size slider (affects ONLY realtime data)
@@ -218,8 +203,14 @@ class ItecApp(tk.Tk):
         self.font_slider.grid(row=row, column=col, columnspan=2, sticky="we", **pad)
 
 
+        # -------NEW SECTION-------------------------------------------------------------------------
+        section_row +=1
+        section = tk.Frame(self, bg="#f0f0f0", padx=10, pady=10, borderwidth=2, relief="groove")
+        section.grid(row=section_row, column=0, sticky="nsew") # within the window
+        row = 0 ; col = 0 # within this section
+        # -------------------------------------------------------------------------------------------
+
     # Output state + toggle
-        row +=1 ; col = 0
         ttk.Label(section, text="Output:").grid(row=row, column=col, sticky="e", **pad)
         col += 1
         ttk.Label(section, textvariable=self.outp_var).grid(row=row, column=col, sticky="w", **pad)
@@ -293,54 +284,10 @@ class ItecApp(tk.Tk):
         )
 
         # -------NEW SECTION-------------------------------------------------------------------------
+        section_row +=1
         section = tk.Frame(self, bg="#f0f0f0", padx=10, pady=10, borderwidth=2, relief="groove")
-        section.grid(row=3, column=0, sticky="nsew") # within the window
+        section.grid(row=section_row, column=0, sticky="nsew") # within the window
         row = 0 ; col = 0 # within this section
-        # -------------------------------------------------------------------------------------------
-
-        # Safety limits block
-        row +=1 ; col = 0
-        ttk.Label(section, text="Safety Limits").grid(row=row, column=col, columnspan=2, sticky="w", padx=5)
-        col += 2
-        ttk.Checkbutton(
-            section,
-            text="Enable Safety Shutdown",
-            variable=self.safety_enabled_var,
-            command=self.on_toggle_safety,
-        ).grid(row=row, column=col, columnspan=3, sticky="w", padx=5, pady=5)
-
-        row +=1 ; col = 0
-        ttk.Label(section, text="Vmin").grid(row=row, column=col, sticky="e", **pad)
-        col += 1
-        ttk.Entry(section, textvariable=self.vmin_var, width=10).grid(row=row, column=col, sticky="w", **pad)
-        row +=1 ; col = 0
-        ttk.Label(section, text="Vmax").grid(row=row, column=col, sticky="e", **pad)
-        col += 1
-        ttk.Entry(section, textvariable=self.vmax_var, width=10).grid(row=row, column=col, sticky="w", **pad)
-        row +=1 ; col = 0
-        ttk.Label(section, text="Imin").grid(row=row, column=col, sticky="e", **pad)
-        col += 1
-        ttk.Entry(section, textvariable=self.imin_var, width=10).grid(row=row, column=col, sticky="w", **pad)
-        row +=1 ; col = 0
-        ttk.Label(section, text="Imax").grid(row=row, column=col, sticky="e", **pad)
-        col += 1
-        ttk.Entry(section, textvariable=self.imax_var, width=10).grid(row=row, column=col, sticky="w", **pad)
-
-        row = row - 3; col = 2
-        ttk.Button(section, text="Apply Limits", command=self.on_apply_limits).grid(
-            row=row, column=col, rowspan=2, sticky="nswe", **pad
-        )
-        row = row + 2
-        ttk.Button(section, text="Auto-Set (±10%)", command=self.on_auto_set_limits).grid(
-            row=row, column=col, rowspan=2, sticky="nswe", **pad
-        )
-
-        # -------NEW SECTION-------------------------------------------------------------------------
-        section = tk.Frame(self, bg="#f0f0f0", padx=10, pady=10, borderwidth=2, relief="groove")
-        section.grid(row=4, column=0, sticky="nsew")
-        row = 0
-        col = 0
-        # -------------------------------------------------------------------------------------------
         # -----------------------------------------------------
         # External JSON Control Toggle
         # -----------------------------------------------------
@@ -352,122 +299,166 @@ class ItecApp(tk.Tk):
             command=self.on_toggle_external_control,
         ).grid(row=row, column=col, columnspan=3, sticky="w", padx=5, pady=5)
 
-    # --- Initial limits ---
-    def _load_initial_limits(self):
-        limits = self.control.get_limits()
-        self.vmin_var.set("" if limits.get("v_min") is None else str(limits.get("v_min")))
-        self.vmax_var.set("" if limits.get("v_max") is None else str(limits.get("v_max")))
-        self.imin_var.set("" if limits.get("i_min") is None else str(limits.get("i_min")))
-        self.imax_var.set("" if limits.get("i_max") is None else str(limits.get("i_max")))
-        self._update_safety_banner()
-
     # --- Polling loop ---
     def enable_external_control(self):
         self.external_enabled.set(True)
         self.control.driver.go_remote()
 
-    def _start_polling(self):
+    def _restart_polling(self):
+        print("Restarted Polling")  # never get here
+        self.poll_gen += 1
         self._poll()
 
+#---------- not used? -------------------------------------
     def update_remote_indicator(self, is_remote):
         if is_remote:
             self.remote_label.config(text="REMOTE", background="red")
         else:
             self.remote_label.config(text="LOCAL", background="green")
 
-    def _poll(self):
+    def _update_gui_from_poll(self, v, i, p):
+        """
+        Runs on the Tkinter thread.
+        Updates GUI variables and clock.
+        """
+        self.volt_var.set(f"{v:.4f}")
+        self.curr_var.set(f"{i:.4f}")
+        self.pow_var.set(f"{p:.4f}")
+
+        # Timestamp
+        self._update_clock()
+
+        # Status indicator
+        self.status_var.set("OK")
+
+    def _poll_worker(self, gen):
+        """
+        Runs in a background thread.
+        Cancels itself if the poll generation changed.
+        """
+        # If generation changed, this worker is stale → exit immediately
+        if gen != self.poll_gen:
+            return
+        if self.conn_state_var.get() != "Connected":
+            return
+        #print("DEBUG: worker connected")
         try:
-            readings = self.control.read()
-            # update the clock here
-            self._update_clock()
+            driver = self.control.drivers[self.active_itec]
 
-            # Connection OK
-            self.status_var.set("Status: OK")
-            self.status_label.configure(bg="lightgreen", fg="black")
-            # Read remote/local state
-            is_remote = self.control.get_remote_state()
+            v = driver.read_voltage()
+            time.sleep(0.5)
+            if gen != self.poll_gen:  return
 
-            if is_remote:
-                self.remote_label.config(text="REMOTE", bg="red", fg="white")
-            else:
-                self.remote_label.config(text="LOCAL", bg="green", fg="black")
+            i = driver.read_current()
+            time.sleep(0.5)
+            if gen != self.poll_gen:  return
 
-            self.volt_var.set(f"{readings.voltage:.6f}")
-            self.curr_var.set(f"{readings.current:.6f}")
-            self.pow_var.set(f"{readings.power:.6f}")
-            self.outp_var.set("ON" if readings.output_on else "OFF")
-            self.vset_var.set(f"{readings.v_set:.4f}")
-            self.iset_var.set(f"{readings.i_set:.4f}")
+            p = driver.read_power()
+            if gen != self.poll_gen:  return
 
-            self._update_safety_banner()
-            self._handle_fault_alarm()
-            self.control.ramp_tick()
-            self.update_remote_indicator(readings.remote)
-
-        except TimeoutError:
-            self.status_var.set("Status: TIMEOUT")
-            self.status_label.configure(bg="red", fg="white")
+            self.after(0, lambda: self._update_gui_from_poll(v, i, p))
 
         except Exception as e:
-            traceback.print_exc()  # still prints if console exists
-            # Popup window with the error
-            #from tkinter import messagebox
-            messagebox.showerror("Polling Error", repr(e))
-            self.status_var.set("Status: ERROR")
-            self.status_label.configure(bg="orange", fg="black")
+            if gen == self.poll_gen:
+                print("POLL ERROR:", e)
+                self.after(0, lambda: self.status_var.set("ERROR"))
 
+    def _poll(self):
+        gen = self.poll_gen
+        threading.Thread(target=self._poll_worker, args=(gen,), daemon=True).start()
         self.after(POLL_MS, self._poll)
-        #print("poll tick")
-    # --- Safety banner / alarm ---
+
     def _update_clock(self):
 #        self.time_var.set(time.strftime("%H:%M:%S"))
         self.elapsed_secs = time.time() - self.start_time
         self.time_var.set(time.strftime("%H:%M:%S", time.gmtime(self.elapsed_secs)))
 
-    def _update_safety_banner(self):
-        if not self.safety_enabled_var.get():
-            self.safety_banner_var.set("Safety OFF")
-            self.safety_banner.configure(bg="yellow", fg="black")
-        elif self.control.fault_active:
-            self.safety_banner_var.set("SAFETY FAULT")
-            self.safety_banner.configure(bg="red", fg="white")
-        else:
-            self.safety_banner_var.set("Safety ON")
-            self.safety_banner.configure(bg="green", fg="black")
-
-    def _handle_fault_alarm(self):
-        if self.control.fault_active and self.control.fault:
-            winsound.Beep(1000, 150)
-
     def stop_ramp(self):
         self.control.ramp_active = False
 
-    # --- Event handlers ---
+    # -------- Event handlers -------
+
+    def on_connect(self):
+        label = self.active_itec
+        if not label:
+            print("No ITEC selected")
+            return
+
+        driver = self.control.drivers[label]
+
+        try:
+            driver.connect()
+            self.conn_state_var.set("Connected")
+            self.connect_label.configure(foreground="green")
+
+            # Reset poll generation and start fresh polling
+            self._restart_polling()
+
+        except Exception as e:
+            print("CONNECT ERROR:", e)
+            self.conn_state_var.set("Error")
+            self.connect_label.configure(foreground="red")
+
+    def on_disconnect(self):
+        # Cancel all pending poll workers
+        self.poll_gen += 1
+        label = self.active_itec
+        if not label:
+            return
+        driver = self.control.drivers[label]
+        try:
+            driver.go_local()
+        except:
+            pass
+        try:
+            driver.disconnect()
+        except:
+            pass
+        self.conn_state_var.set("Disconnected")
+        self.connect_label.configure(foreground="red")
 
     def on_itec_changed(self, event=None):
         label = self.itec_var.get()
+        self.poll_gen += 1
+        driver = self.control.drivers[label]
+        if driver.connected:
+            # --- Disconnect previous ITEC driver (if any) ---
+            if hasattr(self, "active_itec") and self.active_itec in self.control.drivers:
+                old_driver = self.control.drivers[self.active_itec]
+                try:
+                    old_driver.disconnect()
+                except Exception as e:
+                    print("Disconnect error:", e)
 
-        # Ignore placeholder
+        # --- Ignore placeholder selection ---
         if label == "Select ITEC…":
+            self.active_itec = None
             return
 
-        # Switch active ITEC
-        self.control.set_active_itec(label)
-        self.safety_enabled_var.set(self.control.safety_enabled)
-        self._load_initial_limits()
+        # --- Update GUI's active ITEC label ---
+        self.active_itec = label
 
-        # Start polling only once
-        if not self.polling_started:
-            self.polling_started = True
-            self._start_polling()
+        # --- Update ControlManager's active ITEC ---
+        self.control.set_active_itec(label)
+        """ DONT AUTO CONNECT
+        # --- Connect the new ITEC driver ---
+        new_driver = self.control.drivers[label]
+        try:
+            new_driver.connect()
+        except Exception as e:
+           print("Connect error:", e)
+
+        # --- Restart polling for the new device ---
+        self._restart_polling()
+        """
 
     def on_toggle_output(self):
         # Any manual GUI action must disable external control immediately
-        self.disable_external_control()
+#        self.disable_external_control()
         self.control.toggle_output()
 
     def on_apply_voltage(self):
-        self.disable_external_control()  # safety
+#        self.disable_external_control()  # safety
 
         try:
             v = float(self.vset_entry_var.get())
@@ -488,7 +479,7 @@ class ItecApp(tk.Tk):
 
     def on_apply_current_pos(self):
         # Any manual GUI action must disable external control immediately
-        self.disable_external_control()
+ #       self.disable_external_control()
 
         try:
             i = float(self.iset_pos_entry_var.get())
@@ -498,7 +489,7 @@ class ItecApp(tk.Tk):
 
     def on_apply_current_neg(self):
         # Any manual GUI action must disable external control immediately
-        self.disable_external_control()
+  #      self.disable_external_control()
 
         try:
             i = float(self.iset_neg_entry_var.get())
@@ -507,58 +498,6 @@ class ItecApp(tk.Tk):
 
         # Negative current limit is set by sending a negative value
         self.control.set_current(i)
-
-    def on_local(self):
-        self.control.go_local()
-
-    def on_remote(self):
-        self.control.go_remote()
-
-    def on_apply_limits(self):
-        try:
-            vmin = float(self.vmin_var.get()) if self.vmin_var.get() else None
-            vmax = float(self.vmax_var.get()) if self.vmax_var.get() else None
-            imin = float(self.imin_var.get()) if self.imin_var.get() else None
-            imax = float(self.imax_var.get()) if self.imax_var.get() else None
-        except ValueError:
-            return
-
-        limits = {
-            "v_min": vmin,
-            "v_max": vmax,
-            "i_min": imin,
-            "i_max": imax,
-        }
-        self.control.save_limits(limits)
-        self._update_safety_banner()
-
-    def on_auto_set_limits(self):
-        try:
-            vset = float(self.vset_var.get())
-            iset = float(self.iset_var.get())
-        except ValueError:
-            return
-
-        vmin = vset * 0.9
-        vmax = vset * 1.1
-        imin = iset * 0.9
-        imax = iset * 1.1
-
-        self.vmin_var.set(f"{vmin:.4f}")
-        self.vmax_var.set(f"{vmax:.4f}")
-        self.imin_var.set(f"{imin:.4f}")
-        self.imax_var.set(f"{imax:.4f}")
-
-        self.on_apply_limits()
-
-    def on_toggle_safety(self):
-        enabled = self.safety_enabled_var.get()
-        self.control.set_safety_enabled(enabled)
-        self._update_safety_banner()
-
-    def on_clear_fault(self):
-        self.control.clear_fault()
-        self._update_safety_banner()
 
     def on_toggle_external_control(self):
         """

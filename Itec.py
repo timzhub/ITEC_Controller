@@ -1,42 +1,22 @@
-# ITEC_Controller/Itec.py
 import socket
-from dataclasses import dataclass
+import threading
+import time
 
+TCP_TIMEOUT = 2.0      # seconds – adjust as needed
+TCP_RETRY_DELAY = 0.5  # seconds – delay before reconnect
 
-TCP_TIMEOUT = 2.0  # seconds
-TCP_PORT_DEFAULT = 5025
-
-
-@dataclass
-class ItecState:
-    voltage: float
-    current: float
-    power: float
-    v_set: float
-    i_set: float
-    output_on: bool
-    remote: bool = False   # <-- ADD THIS LINE
 
 class ItecDriver:
-    """
-    TCP SCPI driver for IT-M3906C over port 5025.
-
-    Address format: "IP" or "IP:PORT"
-    Example: "192.168.1.101" or "192.168.1.101:5025"
-    """
-
-    def __init__(self, address: str):
-        if ":" in address:
-            host, port_str = address.split(":", 1)
-            port = int(port_str)
-        else:
-            host = address
-            port = TCP_PORT_DEFAULT
-
+    def __init__(self, host: str, port: int = 5025, name: str | None = None):
         self.host = host
         self.port = port
+        self.name = name or f"{host}:{port}"
 
-    # --- low-level helpers (one-shot connection per command) ---
+        self.sock: socket.socket | None = None
+        self.lock = threading.Lock()
+        self.connected = False
+        self.output_enable = False
+    # ---------- Low-level socket management ----------
 
     def _open_socket(self) -> socket.socket:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -44,61 +24,163 @@ class ItecDriver:
         s.connect((self.host, self.port))
         return s
 
-    def _write(self, cmd: str):
-        with self._open_socket() as s:
-            s.sendall((cmd + "\n").encode("ascii"))
+    def connect(self):
+        """Open a persistent socket if not already connected."""
+        with self.lock:
+            if self.connected and self.sock is not None:
+                return
+
+            try:
+                self.sock = self._open_socket()
+                self.connected = True
+                print(f"[ITEC {self.name}] Connected")
+            except Exception as e:
+                self.sock = None
+                self.connected = False
+                print(f"[ITEC {self.name}] Connect failed:", e)
+
+    def disconnect(self):
+        """Close the persistent socket."""
+        with self.lock:
+            if self.sock is not None:
+                try:
+                    self.sock.close()
+                except Exception:
+                    pass
+            self.sock = None
+            self.connected = False
+            print(f"[ITEC {self.name}] Disconnected")
+
+    def _ensure_connected(self):
+        """Ensure we have a live socket; try to reconnect if needed."""
+        if not self.connected or self.sock is None:
+            self.connect()
+        if not self.connected or self.sock is None:
+            raise RuntimeError(f"[ITEC {self.name}] Not connected")
+
+    # ---------- SCPI send/query helpers ----------
+
+    def _send(self, cmd: str):
+        """Send a SCPI command without expecting a reply."""
+        with self.lock:
+            self._ensure_connected()
+            try:
+                data = (cmd + "\n").encode()
+                self.sock.sendall(data)
+            except Exception as e:
+                print(f"[ITEC {self.name}] Send failed:", e)
+                # Drop socket and mark disconnected
+                try:
+                    self.sock.close()
+                except Exception:
+                    pass
+                self.sock = None
+                self.connected = False
+                raise
+
+    def _recv_line(self) -> str:
+        """Receive a single line (terminated by \\n)."""
+        chunks = []
+        while True:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                # Connection closed by peer
+                raise ConnectionError("Socket closed by peer")
+            chunks.append(chunk)
+            if b"\n" in chunk:
+                break
+        data = b"".join(chunks)
+        # Take up to first newline
+        line = data.split(b"\n", 1)[0]
+        return line.decode().strip()
 
     def _query(self, cmd: str) -> str:
-        with self._open_socket() as s:
-            s.sendall((cmd + "\n").encode("ascii"))
-            data = s.recv(4096)
-        return data.decode("ascii").strip()
+        """
+        Send a SCPI command and return a single-line response.
+        Thread-safe and auto-reconnecting.
+        """
+        with self.lock:
+            self._ensure_connected()
+            try:
+                data = (cmd + "\n").encode()
+                self.sock.sendall(data)
+                resp = self._recv_line()
+                return resp
+            except Exception as e:
+                print(f"[ITEC {self.name}] Query failed:", e)
+                # Drop socket and mark disconnected
+                try:
+                    self.sock.close()
+                except Exception:
+                    pass
+                self.sock = None
+                self.connected = False
 
-    # --- high-level SCPI API ---
+                # Optional: one retry after short delay
+                time.sleep(TCP_RETRY_DELAY)
+                self._ensure_connected()
+                try:
+                    data = (cmd + "\n").encode()
+                    self.sock.sendall(data)
+                    resp = self._recv_line()
+                    return resp
+                except Exception as e2:
+                    print(f"[ITEC {self.name}] Query retry failed:", e2)
+                    try:
+                        self.sock.close()
+                    except Exception:
+                        pass
+                    self.sock = None
+                    self.connected = False
+                    raise
+
+    # ---------- Convenience methods ----------
+
+    def read_voltage(self) -> float:
+        if self.connected:
+            return float(self._query("MEAS:VOLT?"))
+        else:
+            return float('nan')
+
+    def read_current(self) -> float:
+        if self.connected:
+            return float(self._query("MEAS:CURR?"))
+        else:
+            return float('nan')
+
+    def read_power(self) -> float:
+        if self.connected:
+            return float(self._query("MEAS:POW?"))
+        else:
+            return float('nan')
 
     def set_voltage(self, value: float):
-        self._write(f"VOLT {value}")
+        if self.connected:
+            self._send(f"VOLT {value}")
+            print(f"VOLT {value}")
 
     def set_current(self, value: float):
-        self._write(f"CURR {value}")
-
-    def toggle_output(self):
-        state = self._query("OUTP?")
-        if state == "1":
-            self._write("OUTP OFF")
-        else:
-            self._write("OUTP ON")
-
-    def set_output(self, on: bool):
-        self._write("OUTP ON" if on else "OUTP OFF")
-
-    def go_local(self):
-        self._write("SYST:LOC")
+        if self.connected:
+            self._send(f"CURR {value}")
+            print(f"CURR {value}")
 
     def go_remote(self):
-        self._write("SYST:REM")
+        if self.connected:
+            self._send("SYST:REM")
 
-    def read_state(self) -> ItecState:
-        v = float(self._query("MEAS:VOLT?") or 0)
-        c = float(self._query("MEAS:CURR?") or 0)
-        p = v * c
+    def go_local(self):
+        if self.connected:
+            self._send("SYST:LOC")
 
-        vset = float(self._query("SOUR:VOLT?") or 0)
-        iset = float(self._query("SOUR:CURR?") or 0)
-
-        # NEW: read remote/local state
-        try:
-            rem = self._query("SYST:REM?")
-            is_remote = bool(int(rem.strip()))
-        except Exception:
-            is_remote = False
-
-        return ItecState(
-            voltage=v,
-            current=c,
-            power=p,
-            v_set=vset,
-            i_set=iset,
-            output_on=self._query("OUTP?").strip() == "1",
-            remote=is_remote,  # NEW FIELD
-        )
+    def toggle_output(self):
+        if not self.connected:
+            print("NOT CONNECTED")
+            return
+        if self.output_enable:
+            self._send("OUTP OFF")
+            self.output_enable = False
+            print("OFF")
+        else:
+            self._send("OUTP ON")
+            self.output_enable = True
+            print("ON")
