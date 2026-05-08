@@ -2,7 +2,7 @@ import socket
 import threading
 import time
 
-TCP_TIMEOUT = 2.0      # seconds – adjust as needed
+TCP_TIMEOUT = 0.5    # seconds – adjust as needed
 TCP_RETRY_DELAY = 0.5  # seconds – delay before reconnect
 
 

@@ -72,18 +72,17 @@ class ControlManager:
             return
 
         try:
-            state = self.driver.read_state()
-            current_v = float(state.v_set)
+            Vset_now = self.driver.read_Vset()
         except Exception:
             self.ramp_active = False
             return
 
         target = self.ramp_target
         step = abs(self.ramp_rate)
-        if target < current_v:
+        if target < Vset_now:
             step = -step
 
-        next_v = current_v + step
+        next_v = Vset_now + step
 
         # Clamp overshoot
         if (step > 0 and next_v > target) or (step < 0 and next_v < target):
@@ -91,7 +90,7 @@ class ControlManager:
 
         # Write voltage
         try:
-            self.driver.go_remote()
+#            self.driver.go_remote()
             self.driver.set_voltage(next_v)
 
         except Exception:
@@ -101,6 +100,17 @@ class ControlManager:
         # Stop when done
         if next_v == target:
             self.ramp_active = False
+
+    def start_ramp(self, target):
+        # Force REMOTE mode for exclusive control
+        try:
+            self.driver.go_remote()
+        except Exception:
+            pass
+        self.ramp_target = target
+        self.ramp_active = True
+        print(f"Ramp target: {target}")
+
     # ------------------------------------------------------------
     # COMMANDS
     # ------------------------------------------------------------
@@ -119,15 +129,6 @@ class ControlManager:
 
     def disconnect(self) -> None:
         self.driver.disconnect()
-
-    def start_ramp(self, target):
-        # Force REMOTE mode for exclusive control
-        try:
-            self.driver.go_remote()
-        except Exception:
-            pass
-        self.ramp_target = target
-        self.ramp_active = True
 
     def read_settings(self):
         Is = self.driver.read_Iset()

@@ -10,13 +10,14 @@ import winsound
 
 from control import ControlManager
 
-POLL_MS = 2000  # mSecs
-INTERMSG_DELAY = 0.5 # secs
+POLL_MS = 1000  # mSecs
+INTERMSG_DELAY = 0.2 # secs
 
 class ItecApp(tk.Tk):
     def __init__(self, control: ControlManager):
         super().__init__()
 
+#        self.geometry("450x550")
         self.control = control
         self.control.gui = self   # allow control to disable external control
         self.protocol("WM_DELETE_WINDOW", self.on_exit)
@@ -32,9 +33,6 @@ class ItecApp(tk.Tk):
         # Dedicated realtime data font (only V/I/P use this)
         self.data_font = tkfont.Font(family="TkDefaultFont", size=14, weight="bold")
 
-        # Polling starts only after user selects a real ITEC
-        self.polling_started = False
-        self.poll_gen = 0
         # -------------------------------
         # External Control State
         # -------------------------------
@@ -79,6 +77,7 @@ class ItecApp(tk.Tk):
 
     def _build_vars(self):
         # Default selection is placeholder
+        self.message_var = tk.StringVar(value = "no error")
         self.itec_var = tk.StringVar(value="Select ITEC…")
 
         self.volt_var = tk.StringVar(value="0.000000")
@@ -95,7 +94,11 @@ class ItecApp(tk.Tk):
         self.status_var = tk.StringVar(value="Status: Idle")
         self.time_var = tk.StringVar(value="--:--:--")
         self.conn_state_var = tk.StringVar(value="Disconnected")
+        # Polling starts only after user selects a real ITEC
+        self.polling_started = False
         self.poll_gen = 0
+        self.active_workers = 0
+
     # --- Layout ---
 
     def _build_widgets(self):
@@ -152,6 +155,13 @@ class ItecApp(tk.Tk):
             relief="groove"
         )
         self.connect_label.grid(row=row, column=col, padx=5, pady=5)
+
+        # Error message wide field
+        row += 1 ; col = 0
+        ttk.Label(section, text="Message:").grid(row=row, column=col, sticky="e", **pad)
+        col += 1
+        self.message_label = ttk.Label(section, textvariable=self.message_var, foreground= "green")
+        self.message_label.grid( row=row, column=col,columnspan=2, sticky="w", **pad)
 
         # -------NEW SECTION-------------------------------------------------------------------------
         section_row +=1
@@ -216,36 +226,6 @@ class ItecApp(tk.Tk):
         ttk.Button(section, text="Toggle Output", command=self.on_toggle_output).grid(
             row=row, column=col, columnspan=2, sticky="we", **pad
         )
-        # Set Voltage
-        row +=1 ; col = 0
-        ttk.Label(section, text="Set Voltage (V):").grid(row=row, column=col, sticky="e", **pad)
-        col += 1
-        ttk.Entry(section, textvariable=self.vset_var, width=10).grid(
-            row=row, column=col, sticky="w", **pad
-        )
-        col +=1
-        ttk.Button(section, text="Apply", command=self.on_apply_voltage).grid(
-            row=row, column=col, sticky="we", **pad
-        )
-
-        # Ramp rate entry (V/s)
-        row +=1 ; col = 0
-        ttk.Label(section, text="Ramp Rate (V/s):").grid(row=row, column=col, sticky="e", **pad)
-        self.ramp_rate_var = tk.StringVar(value="1.0")
-        col += 1
-        self.ramp_rate_entry = ttk.Entry(section, textvariable=self.ramp_rate_var, width=10)
-        self.ramp_rate_entry.grid(row=row, column=col, sticky="w", **pad)
-
-        # Ramp enable checkbox
-        col += 1
-        self.ramp_enabled = tk.BooleanVar(value=False)
-        self.ramp_check = ttk.Checkbutton(
-            section,
-            text="Ramp Enable",
-            variable=self.ramp_enabled
-        )
-        self.ramp_check.grid(row=row, column=col, sticky="w", **pad)
-
         # Set I+
         row +=1 ; col = 0
         ttk.Label(section, text="Set I+ (A):").grid(row=row, column=col, sticky="e", **pad)
@@ -270,6 +250,37 @@ class ItecApp(tk.Tk):
             row=row, column=col, sticky="we", **pad
         )
 
+
+        # Set Voltage
+        row +=1 ; col = 0
+        ttk.Label(section, text="Set Voltage (V):").grid(row=row, column=col, sticky="e", **pad)
+        col += 1
+        ttk.Entry(section, textvariable=self.vset_var, width=10).grid(
+            row=row, column=col, sticky="w", **pad
+        )
+        col +=1
+        ttk.Button(section, text="Apply", command=self.on_apply_voltage).grid(
+            row=row, column=col, sticky="we", **pad
+        )
+
+        # Ramp rate entry (V/s)
+        row +=1 ; col = 0
+        ttk.Label(section, text="Ramp Rate (V/s):").grid(row=row, column=col, sticky="e", **pad)
+        self.ramp_rate_var = tk.StringVar(value="0.25")
+        col += 1
+        self.ramp_rate_entry = ttk.Entry(section, textvariable=self.ramp_rate_var, width=10)
+        self.ramp_rate_entry.grid(row=row, column=col, sticky="w", **pad)
+
+        # Ramp enable checkbox
+        col += 1
+        self.ramp_enabled = tk.BooleanVar(value=False)
+        self.ramp_check = ttk.Checkbutton(
+            section,
+            text="Ramp Enable",
+            variable=self.ramp_enabled
+        )
+        self.ramp_check.grid(row=row, column=col, sticky="w", **pad)
+
         # -------NEW SECTION-------------------------------------------------------------------------
         section_row +=1
         section = tk.Frame(self, bg="#f0f0f0", padx=10, pady=10, borderwidth=2, relief="groove")
@@ -292,8 +303,12 @@ class ItecApp(tk.Tk):
         self.control.driver.go_remote()
 
     def _restart_polling(self):
-        print("Restarted Polling")  # never get here
-        self.poll_gen += 1
+        msg = "Polling in progress" # never get here
+        self.message_var.set(msg)
+        print(msg)
+
+        self.poll_gen += 1 # kills previous threads
+        self.active_workers = 0
         self._poll()
 
     def update_settings(self):
@@ -307,7 +322,9 @@ class ItecApp(tk.Tk):
         """
         label = self.active_itec
         if not label:
-            print("No ITEC selected")
+            msg = "No ITEC selected"
+            self.message_var.set(msg)
+            print(msg)
             return
         driver = self.control.drivers[label]
 
@@ -354,9 +371,6 @@ class ItecApp(tk.Tk):
         self.curr_var.set(f"{i:.4f}")
         self.pow_var.set(f"{p:.4f}")
 
-        # Timestamp
-        self._update_clock()
-
         # Status indicator
         self.status_var.set("OK")
 
@@ -365,36 +379,61 @@ class ItecApp(tk.Tk):
         Runs in a background thread.
         Cancels itself if the poll generation changed.
         """
+        self.active_workers +=1 # backlog counter
         # If generation changed, this worker is stale → exit immediately
-        if gen != self.poll_gen:
-            return
-        driver = self.control.drivers[self.active_itec]
-        if not driver.connected: return
 #        if self.conn_state_var.get() != "Connected":
 #            return
         #print("DEBUG: worker connected")
         try:
+            if gen != self.poll_gen: return
+            driver = self.control.drivers[self.active_itec]
+            if not driver.connected: return
             v = driver.read_voltage()
-            time.sleep(0.5)
-            if gen != self.poll_gen:  return
-
+            if gen != self.poll_gen:
+                print("pol worker stale v")
+                return
+            time.sleep(INTERMSG_DELAY)
             i = driver.read_current()
-            time.sleep(0.5)
-            if gen != self.poll_gen:  return
-
+            if gen != self.poll_gen:
+                print("pol worker stale i")
+                return
+            time.sleep(INTERMSG_DELAY)
             p = driver.read_power()
-            if gen != self.poll_gen:  return
+            if gen != self.poll_gen:
+                print("pol worker stale p")
+                return
 
             self.after(0, lambda: self._update_gui_from_poll(v, i, p))
 
         except Exception as e:
             if gen == self.poll_gen:
-                print("POLL ERROR:", e)
+                msg = ("Polling ERROR")
+                self.message_var.set(msg)
+                self.message_label.config(foreground = "red")
+                print(msg,e)
                 self.after(0, lambda: self.status_var.set("ERROR"))
+
+        finally:
+            self.active_workers -=1 # backlog counter
+            if self.active_workers >1:
+                msg = f"[WORKER BACKLOG] end gen={gen}, active={self.active_workers}"
+                self.message_label.config(foreground = "Yellow")
+                self.message_var.set(msg)
+                print(msg)
+
 
     def _poll(self):
         gen = self.poll_gen
-        threading.Thread(target=self._poll_worker, args=(gen,), daemon=True).start()
+        if self.active_workers > 1:
+            msg = f"Backlog pause: gen={gen}, active={self.active_workers}"
+            self.message_label.config(foreground="blue")
+            self.message_var.set(msg)
+            print(msg)
+        else:
+            threading.Thread(target=self._poll_worker, args=(gen,), daemon=True).start()
+        # Timestamp
+        self._update_clock()
+        self.control.ramp_tick()
         self.after(POLL_MS, self._poll)
 
     def _update_clock(self):
@@ -409,7 +448,11 @@ class ItecApp(tk.Tk):
     def on_connect(self):
         label = self.active_itec
         if not label:
-            print("No ITEC selected")
+            msg = "No ITEC selected"
+            self.message_var.set(msg)
+            self.message_label.config(foreground="green")
+            #self. configure(foreground="red")
+            print(msg)
             return
 
         driver = self.control.drivers[label]
@@ -423,13 +466,17 @@ class ItecApp(tk.Tk):
             self._restart_polling()
 
         except Exception as e:
-            print("CONNECT ERROR:", e)
+            msg = "CONNECT ERROR"
+            self.message_var.set(msg)
+            print(msg, e)
             self.conn_state_var.set("Error")
             self.connect_label.configure(foreground="red")
 
     def on_disconnect(self):
         # Cancel all pending poll workers
         self.poll_gen += 1
+        # didnt help self.poll_gen =0; self.active_workers = 0
+
         label = self.active_itec
         if not label:
             return
@@ -442,11 +489,16 @@ class ItecApp(tk.Tk):
             driver.disconnect()
         except:
             pass
+        msg = "Polling stopped"
+        self.message_var.set(msg)
+        self.message_label.config(foreground="green")
+        print(msg)
+
         self.conn_state_var.set("Disconnected")
         self.connect_label.configure(foreground="red")
 
     def on_itec_changed(self, event=None):
-        label = self.itec_var.get()
+        label = self.active_itec
         self.poll_gen += 1
         driver = self.control.drivers[label]
         if driver.connected: return
@@ -458,7 +510,10 @@ class ItecApp(tk.Tk):
                 self.conn_state_var.set("Disconnected")
                 self.connect_label.configure(foreground="red")
             except Exception as e:
-                print("Disconnect error:", e)
+                msg = "DISCONNECT ERROR"
+                self.message_var.set(msg)
+                self.message_label.config(foreground="red")
+                print(msg, e)
 
         # --- Ignore placeholder selection ---
         if label == "Select ITEC…":
@@ -488,7 +543,10 @@ class ItecApp(tk.Tk):
 #        self.disable_external_control()
         label = self.active_itec
         if not label:
-            print("No ITEC selected")
+            msg = "No ITEC selected"
+            self.message_var.set(msg)
+            self.message_label.config(foreground="green")
+            print(msg)
             return
         self.control.toggle_output()
         driver = self.control.drivers[label]
