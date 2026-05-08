@@ -128,3 +128,18 @@ class ControlManager:
             pass
         self.ramp_target = target
         self.ramp_active = True
+
+    def read_settings(self):
+        Is = self.driver.read_Iset()
+        time.sleep(.2)
+        Vs = self.driver.read_Vset()
+        time.sleep(.2)
+        Pon = self.driver.read_power_en()
+        settings = {
+            "Vset": Vs,
+            "Iset": Is,
+            "Power_en": Pon,
+        }
+        return settings
+
+

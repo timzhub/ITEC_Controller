@@ -87,11 +87,9 @@ class ItecApp(tk.Tk):
 
         self.outp_var = tk.StringVar(value="OFF")
         self.vset_var = tk.StringVar(value="0.0")
-        self.iset_var = tk.StringVar(value="0.0")
 
-        self.vset_entry_var = tk.StringVar()
-        self.iset_pos_entry_var = tk.StringVar()
-        self.iset_neg_entry_var = tk.StringVar()
+        self.iset_pos_var = tk.StringVar()
+        self.iset_neg_var = tk.StringVar()
 
         # Connection status  and time
         self.status_var = tk.StringVar(value="Status: Idle")
@@ -218,22 +216,11 @@ class ItecApp(tk.Tk):
         ttk.Button(section, text="Toggle Output", command=self.on_toggle_output).grid(
             row=row, column=col, columnspan=2, sticky="we", **pad
         )
-
-        # Setpoint readbacks
-        row +=1 ; col = 0
-        ttk.Label(section, text="V-Set (V):").grid(row=row, column=col, sticky="e", **pad)
-        col += 1
-        ttk.Label(section, textvariable=self.vset_var).grid(row=row, column=col, sticky="w", **pad)
-        row +=1 ; col = 0
-        ttk.Label(section, text="I-Set (A):").grid(row=row, column=col, sticky="e", **pad)
-        col += 1
-        ttk.Label(section, textvariable=self.iset_var).grid(row=row, column=col, sticky="w", **pad)
-
         # Set Voltage
         row +=1 ; col = 0
         ttk.Label(section, text="Set Voltage (V):").grid(row=row, column=col, sticky="e", **pad)
         col += 1
-        ttk.Entry(section, textvariable=self.vset_entry_var, width=10).grid(
+        ttk.Entry(section, textvariable=self.vset_var, width=10).grid(
             row=row, column=col, sticky="w", **pad
         )
         col +=1
@@ -263,7 +250,7 @@ class ItecApp(tk.Tk):
         row +=1 ; col = 0
         ttk.Label(section, text="Set I+ (A):").grid(row=row, column=col, sticky="e", **pad)
         col += 1
-        ttk.Entry(section, textvariable=self.iset_pos_entry_var, width=10).grid(
+        ttk.Entry(section, textvariable=self.iset_pos_var, width=10).grid(
             row=row, column=col, sticky="w", **pad
         )
         col += 1
@@ -275,7 +262,7 @@ class ItecApp(tk.Tk):
         row +=1 ; col = 0
         ttk.Label(section, text="Set I- (A):").grid(row=row, column=col, sticky="e", **pad)
         col += 1
-        ttk.Entry(section, textvariable=self.iset_neg_entry_var, width=10).grid(
+        ttk.Entry(section, textvariable=self.iset_neg_var, width=10).grid(
             row=row, column=col, sticky="w", **pad
         )
         col += 1
@@ -309,7 +296,49 @@ class ItecApp(tk.Tk):
         self.poll_gen += 1
         self._poll()
 
-#---------- not used? -------------------------------------
+    def update_settings(self):
+        """
+        #  reference
+        settings = {
+            "Vset": Vs,
+            "Iset": Is,
+            "Power_en": Pon,
+        }
+        """
+        label = self.active_itec
+        if not label:
+            print("No ITEC selected")
+            return
+        driver = self.control.drivers[label]
+
+        settings = self.control.read_settings()
+        Vs = settings["Vset"]
+        Is = settings["Iset"]
+        Outp = settings["Power_en"]
+        # --- Update the Vset setting variable
+        self.vset_var.set(Vs)
+
+        # --- get the polarity of Iset and update
+        PosIs = Is
+        NegIs = Is
+        if Is < 0:
+            PosIs = -Is
+        else:
+            NegIs = - Is
+        self.iset_pos_var.set(PosIs)
+        self.iset_neg_var.set(NegIs)
+
+        # --- SYNC UP THE OUTPUT ENABLE
+        if Outp == 1:
+            driver.output_enable = True
+        else:
+            driver.output_enable = False
+        if driver.output_enable:
+            self.outp_var.set("ON")
+        else:
+            self.outp_var.set("OFF")
+
+    # --- not used? ----
     def update_remote_indicator(self, is_remote):
         if is_remote:
             self.remote_label.config(text="REMOTE", background="red")
@@ -339,12 +368,12 @@ class ItecApp(tk.Tk):
         # If generation changed, this worker is stale → exit immediately
         if gen != self.poll_gen:
             return
-        if self.conn_state_var.get() != "Connected":
-            return
+        driver = self.control.drivers[self.active_itec]
+        if not driver.connected: return
+#        if self.conn_state_var.get() != "Connected":
+#            return
         #print("DEBUG: worker connected")
         try:
-            driver = self.control.drivers[self.active_itec]
-
             v = driver.read_voltage()
             time.sleep(0.5)
             if gen != self.poll_gen:  return
@@ -377,7 +406,6 @@ class ItecApp(tk.Tk):
         self.control.ramp_active = False
 
     # -------- Event handlers -------
-
     def on_connect(self):
         label = self.active_itec
         if not label:
@@ -390,8 +418,8 @@ class ItecApp(tk.Tk):
             driver.connect()
             self.conn_state_var.set("Connected")
             self.connect_label.configure(foreground="green")
-
             # Reset poll generation and start fresh polling
+            self.update_settings()
             self._restart_polling()
 
         except Exception as e:
@@ -421,14 +449,16 @@ class ItecApp(tk.Tk):
         label = self.itec_var.get()
         self.poll_gen += 1
         driver = self.control.drivers[label]
-        if driver.connected:
-            # --- Disconnect previous ITEC driver (if any) ---
-            if hasattr(self, "active_itec") and self.active_itec in self.control.drivers:
-                old_driver = self.control.drivers[self.active_itec]
-                try:
-                    old_driver.disconnect()
-                except Exception as e:
-                    print("Disconnect error:", e)
+        if driver.connected: return
+        # --- Disconnect previous ITEC driver (if any) ---
+        if hasattr(self, "active_itec") and self.active_itec in self.control.drivers:
+            old_driver = self.control.drivers[self.active_itec]
+            try:
+                old_driver.disconnect()
+                self.conn_state_var.set("Disconnected")
+                self.connect_label.configure(foreground="red")
+            except Exception as e:
+                print("Disconnect error:", e)
 
         # --- Ignore placeholder selection ---
         if label == "Select ITEC…":
@@ -452,25 +482,33 @@ class ItecApp(tk.Tk):
         self._restart_polling()
         """
 
+
     def on_toggle_output(self):
         # Any manual GUI action must disable external control immediately
 #        self.disable_external_control()
+        label = self.active_itec
+        if not label:
+            print("No ITEC selected")
+            return
         self.control.toggle_output()
+        driver = self.control.drivers[label]
+        if driver.output_enable:
+            self.outp_var.set("ON")
+        else:
+            self.outp_var.set("OFF")
 
     def on_apply_voltage(self):
 #        self.disable_external_control()  # safety
-
         try:
-            v = float(self.vset_entry_var.get())
+            v = float(self.vset_var.get())
         except ValueError:
+            print("Voltage Error:")
             return
-
         # Update ramp rate
         try:
             self.control.ramp_rate = float(self.ramp_rate_var.get())
         except ValueError:
             self.control.ramp_rate = 1.0
-
         # Start ramp if enabled
         if self.ramp_enabled.get():
             self.control.start_ramp(v)
@@ -480,9 +518,8 @@ class ItecApp(tk.Tk):
     def on_apply_current_pos(self):
         # Any manual GUI action must disable external control immediately
  #       self.disable_external_control()
-
         try:
-            i = float(self.iset_pos_entry_var.get())
+            i = float(self.iset_pos_var.get())
         except ValueError:
             return
         self.control.set_current(i)
@@ -490,12 +527,10 @@ class ItecApp(tk.Tk):
     def on_apply_current_neg(self):
         # Any manual GUI action must disable external control immediately
   #      self.disable_external_control()
-
         try:
-            i = float(self.iset_neg_entry_var.get())
+            i = float(self.iset_neg_var.get())
         except ValueError:
             return
-
         # Negative current limit is set by sending a negative value
         self.control.set_current(i)
 

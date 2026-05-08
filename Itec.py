@@ -16,8 +16,28 @@ class ItecDriver:
         self.lock = threading.Lock()
         self.connected = False
         self.output_enable = False
-    # ---------- Low-level socket management ----------
 
+    # ---------------------------------------------------------
+    # SCPI COMMAND LIST
+    # ---------------------------------------------------------
+    SCPI_COMMANDS = [
+        ("*IDN?", "*IDN?"),
+        ("Read Voltage", "MEAS:VOLT?"),
+        ("Read Current", "MEAS:CURR?"),
+        ("Read Power", "MEAS:POW?"),
+        ("Read V-Set", "VOLT?"),
+        ("Read I-Set", "CURR?"),
+        ("Read Output State", "OUTP?"),
+        ("Read Error", "SYST:ERR?"),
+        ("Set Voltage", "VOLT "),
+        ("Set Current", "CURR "),
+        ("Output ON", "OUTP ON"),
+        ("Output OFF", "OUTP OFF"),
+        ("Remote Mode", "SYST:REM"),
+        ("Local Mode", "SYST:LOC"),
+        ("MULTI QUERY", "MEAS:VOLT?;MEAS:CURR?;MEAS:POW?")
+    ]
+    # ---------- Low-level socket management ----------
     def _open_socket(self) -> socket.socket:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.settimeout(TCP_TIMEOUT)
@@ -136,6 +156,19 @@ class ItecDriver:
 
     # ---------- Convenience methods ----------
 
+            return float('nan')
+    def read_Vset(self) -> float:
+        if self.connected:
+            return float(self._query("VOLT?"))
+        else:
+            return float('nan')
+
+    def read_Iset(self) -> float:
+        if self.connected:
+            return float(self._query("CURR?"))
+        else:
+            return float('nan')
+
     def read_voltage(self) -> float:
         if self.connected:
             return float(self._query("MEAS:VOLT?"))
@@ -153,6 +186,12 @@ class ItecDriver:
             return float(self._query("MEAS:POW?"))
         else:
             return float('nan')
+
+    def read_power_en(self) -> int:
+        if self.connected:
+            return int(self._query("OUTP?"))
+        else:
+            return int('nan')
 
     def set_voltage(self, value: float):
         if self.connected:
