@@ -28,10 +28,11 @@ class ControlManager:
         self.config: dict = {}
         # Ramp
         self.ramp_active = False
-        self.ramp_target = None
+        self.ramp_Vtarg = None
         self.ramp_rate = 1.0  # V/s
 
         self.load_for_active()
+
 
     # ------------------------------------------------------------
     # JSON CONFIG HANDLING (per‑ITEC)
@@ -68,7 +69,7 @@ class ControlManager:
         return self.drivers[self.active_itec]
 
     def ramp_tick(self):
-        if not self.ramp_active or self.ramp_target is None:
+        if not self.ramp_active or self.ramp_Vtarg is None:
             return
 
         try:
@@ -77,7 +78,7 @@ class ControlManager:
             self.ramp_active = False
             return
 
-        target = self.ramp_target
+        target = self.ramp_Vtarg
         step = abs(self.ramp_rate)
         if target < Vset_now:
             step = -step
@@ -101,15 +102,15 @@ class ControlManager:
         if next_v == target:
             self.ramp_active = False
 
-    def start_ramp(self, target):
+    def start_ramp(self, V_target):
         # Force REMOTE mode for exclusive control
         try:
             self.driver.go_remote()
         except Exception:
             pass
-        self.ramp_target = target
+        self.ramp_Vtarg = V_target
         self.ramp_active = True
-        print(f"Ramp target: {target}")
+        print(f"Ramp target: {V_target}")
 
     # ------------------------------------------------------------
     # COMMANDS

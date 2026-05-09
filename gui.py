@@ -7,8 +7,10 @@ import time
 import threading
 import traceback
 import winsound
-
+from data_classes import StateVars
 from control import ControlManager
+from data_classes import StateVars
+from cycler import Cycler
 
 POLL_MS = 1000  # mSecs
 INTERMSG_DELAY = 0.2 # secs
@@ -19,6 +21,10 @@ class ItecApp(tk.Tk):
 
 #        self.geometry("450x550")
         self.control = control
+        self.state_vars = StateVars()
+
+        self.cycler = Cycler(self.control, self.state_vars)
+
         self.control.gui = self   # allow control to disable external control
         self.protocol("WM_DELETE_WINDOW", self.on_exit)
 
@@ -250,7 +256,6 @@ class ItecApp(tk.Tk):
             row=row, column=col, sticky="we", **pad
         )
 
-
         # Set Voltage
         row +=1 ; col = 0
         ttk.Label(section, text="Set Voltage (V):").grid(row=row, column=col, sticky="e", **pad)
@@ -434,6 +439,7 @@ class ItecApp(tk.Tk):
         # Timestamp
         self._update_clock()
         self.control.ramp_tick()
+        self.cycler.cycle_handler()
         self.after(POLL_MS, self._poll)
 
     def _update_clock(self):
