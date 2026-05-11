@@ -1,9 +1,10 @@
 import socket
 import threading
 import time
+import random
 from dataclasses import dataclass
 
-TCP_TIMEOUT = 0.5    # seconds – adjust as needed
+TCP_TIMEOUT = 0.5      # seconds – adjust as needed
 TCP_RETRY_DELAY = 0.5  # seconds – delay before reconnect
 
 
@@ -19,9 +20,9 @@ class ItecDriver:
         self.output_enable = False
 
     # ---------------------------------------------------------
-    # SCPI COMMAND LIST
+    # SCPI COMMAND LIST for reference and possible usage
     # ---------------------------------------------------------
-    Spci_Command_dict= [
+    Spci_Command_dict = [
         ("*IDN?", "*IDN?"),
         ("Read Voltage", "MEAS:VOLT?"),
         ("Read Current", "MEAS:CURR?"),
@@ -38,7 +39,9 @@ class ItecDriver:
         ("Local Mode", "SYST:LOC"),
         ("MULTI QUERY", "MEAS:VOLT?;MEAS:CURR?;MEAS:POW?")
     ]
+
     # ---------- Low-level socket management ----------
+
     def _open_socket(self) -> socket.socket:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.settimeout(TCP_TIMEOUT)
@@ -48,17 +51,20 @@ class ItecDriver:
     def connect(self):
         """Open a persistent socket if not already connected."""
         with self.lock:
+            # Already connected
             if self.connected and self.sock is not None:
-                return
+                return True
 
             try:
                 self.sock = self._open_socket()
                 self.connected = True
                 print(f"[ITEC {self.name}] Connected")
+                return True
             except Exception as e:
                 self.sock = None
                 self.connected = False
                 print(f"[ITEC {self.name}] Connect failed:", e)
+                return False
 
     def disconnect(self):
         """Close the persistent socket."""
@@ -157,7 +163,6 @@ class ItecDriver:
 
     # ---------- Convenience methods ----------
 
-            return float('nan')
     def read_Vset(self) -> float:
         if self.connected:
             return float(self._query("VOLT?"))
@@ -192,7 +197,8 @@ class ItecDriver:
         if self.connected:
             return int(self._query("OUTP?"))
         else:
-            return int('nan')
+            # keep API consistent; caller should treat this as "unknown"
+            return 0
 
     def set_voltage(self, value: float):
         if self.connected:
@@ -224,3 +230,95 @@ class ItecDriver:
             self._send("OUTP ON")
             self.output_enable = True
             print("ON")
+
+
+#===============================================================================
+#============ ITEC SIMULATOR DRIVER ============================================
+#===============================================================================
+
+class ItecSim(ItecDriver):
+    """
+    Simulation driver that mimics the ItecDriver API so the GUI/poll loop
+    can call the same methods (read_Iset, read_voltage, etc.) without caring
+    whether it's real hardware or simulated.
+    """
+    def __init__(self):
+        super().__init__(host="SIM", port=0, name="SIM")
+        self._vset = 0.0
+        self._iset = 0.0
+        self._vout = 0.0
+        self._iout = 0.0
+        self.output_enable = False
+        self.connected = False
+
+    # --- Connection management overrides ---
+
+    def connect(self):
+        print("SIM: connect()")
+        self.connected = True
+        return True
+
+    def disconnect(self):
+        print("SIM: disconnect()")
+        self.connected = False
+
+    # --- Simulated measurements and settings ---
+
+    def read_Vset(self) -> float:
+        return self._vset
+
+    def read_Iset(self) -> float:
+        return self._iset
+
+    def read_voltage(self) -> float:
+        # simple: output tracks setpoint when enabled, 0 otherwise
+        if self.output_enable:
+            # small noise to look alive
+            return self._vset + random.uniform(-0.02, 0.02)
+        else:
+            return 0.0
+
+    def read_current(self) -> float:
+        if self.output_enable:
+            return self._iset + random.uniform(-0.01, 0.01)
+        else:
+            return 0.0
+
+    def read_power(self) -> float:
+        v = self.read_voltage()
+        i = self.read_current()
+        return v * i
+
+    def read_power_en(self) -> int:
+        return 1 if self.output_enable else 0
+
+    def set_voltage(self, value: float):
+        self._vset = float(value)
+        # for simplicity, track output to setpoint when enabled
+        if self.output_enable:
+            self._vout = self._vset
+        print(f"SIM VOLT {self._vset}")
+
+    def set_current(self, value: float):
+        self._iset = float(value)
+        if self.output_enable:
+            self._iout = self._iset
+        print(f"SIM CURR {self._iset}")
+
+    def toggle_output(self):
+        if self.output_enable:
+            self.output_enable = False
+            print("SIM OUTP OFF")
+        else:
+            self.output_enable = True
+            # snap outputs to setpoints when turning on
+            self._vout = self._vset
+            self._iout = self._iset
+            print("SIM OUTP ON")
+
+    # Optional: override go_remote/go_local as no-ops
+    def go_remote(self):
+        print("SIM: go_remote() (no-op)")
+
+    def go_local(self):
+        print("SIM: go_local() (no-op)")

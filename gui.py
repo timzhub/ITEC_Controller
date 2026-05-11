@@ -7,9 +7,11 @@ import time
 import threading
 import traceback
 import winsound
+
+import cycler
 from data_classes import StateVars
 from control import ControlManager
-from data_classes import StateVars
+from data_classes import StateVars, CycleProgram
 from cycler import Cycler
 
 POLL_MS = 1000  # mSecs
@@ -18,12 +20,13 @@ INTERMSG_DELAY = 0.2 # secs
 class ItecApp(tk.Tk):
     def __init__(self, control: ControlManager):
         super().__init__()
-
+        self.cycle_program = CycleProgram()
+        self.step = {}
 #        self.geometry("450x550")
         self.control = control
         self.state_vars = StateVars()
 
-        self.cycler = Cycler(self.control, self.state_vars)
+        self.cycler = Cycler(self.cycle_program, self.control)
 
         self.control.gui = self   # allow control to disable external control
         self.protocol("WM_DELETE_WINDOW", self.on_exit)
@@ -44,6 +47,7 @@ class ItecApp(tk.Tk):
         # -------------------------------
         self.external_enabled = tk.BooleanVar(value=False)
         self.external_watcher = None
+
 
         self._build_vars()
         self._build_widgets()
@@ -150,8 +154,8 @@ class ItecApp(tk.Tk):
 
         col +=1
         ttk.Button(section, text="Disconnect", command=self.on_disconnect).grid(row=row, column=col, sticky="we", **pad)
-        col +=1
 
+        col +=1
         self.connect_label = tk.Label(
             section,
             textvariable=self.conn_state_var,
@@ -295,17 +299,71 @@ class ItecApp(tk.Tk):
         # External JSON Control Toggle
         # -----------------------------------------------------
 
+        #--------------- CYCLE CONTROLS ------------------------------------
+        self.v_var = []
+        self.r_var = []
+        self.d_var = []
+        # Column headers
+        headers = ["Step", "Target_V (V)", "Ramp Rate (V/s)", "Duration (s)"]
+        for col, text in enumerate(headers):
+            ttk.Label(section, text=text, font=("TkDefaultFont", 10, "bold")).grid(
+                row=0, column=col, padx=5, pady=5
+            )
+
+        for num in range(4):
+            # Name
+            col = 0
+            row = num + 1 # skip titles above
+            step = self.cycle_program.steps[num]
+            print("DEBUG:", step.target_voltage)
+            ttk.Label(section, text=step.name).grid(row=row, column=col, padx=5, pady=3)
+
+            # Target Voltage
+            col +=1
+            self.v_var.append(tk.StringVar(value=str(step.target_voltage)))
+            self.v_entry = ttk.Entry(section, textvariable=self.v_var[num], width=10)
+            self.v_entry.grid(row=row, column=col, padx=5, pady=3)
+
+            col +=1
+            # Ramp Rate
+            self.r_var.append(tk.StringVar(value=str(step.ramp_rate)))
+            self.r_entry = ttk.Entry(section, textvariable=self.r_var[num], width=10)
+            self.r_entry.grid(row=row, column=col, padx=5, pady=3)
+
+            col +=1
+            # Duration
+            self.d_var.append(tk.StringVar(value=str(step.duration_s)))
+            self.d_entry = ttk.Entry(section, textvariable=self.d_var[num], width=10)
+            self.d_entry.grid(row=row, column=col, padx=5, pady=3)
+
+        # Connection status and control
+        row =5 ; col = 0
+        ttk.Button(section, text="RUN", command=self.on_run_cycle).grid(row=row, column=col, sticky="we", **pad)
+
+        col +=1
+        ttk.Button(section, text="STOP", command=self.on_stop_cycle).grid(row=row, column=col, sticky="we", **pad)
+
+
+        row +=1 ; col = 0
         ttk.Checkbutton(
             section,
             text="Enable External Control",
             variable=self.external_enabled,
             command=self.on_toggle_external_control,
         ).grid(row=row, column=col, columnspan=3, sticky="w", padx=5, pady=5)
+        col +=2
+        ttk.Checkbutton(
+            section,
+            text="Enable Cycles in work",
+            variable=self.external_enabled,
+            command=self.on_toggle_external_control,
+        ).grid(row=row, column=col, columnspan=3, sticky="w", padx=5, pady=5)
+
 
     # --- Polling loop ---
-    def enable_external_control(self):
-        self.external_enabled.set(True)
-        self.control.driver.go_remote()
+#    def enable_external_control(self):
+#        self.external_enabled.set(True)
+#        self.control.driver.go_remote()
 
     def _restart_polling(self):
         msg = "Polling in progress" # never get here
@@ -385,10 +443,7 @@ class ItecApp(tk.Tk):
         Cancels itself if the poll generation changed.
         """
         self.active_workers +=1 # backlog counter
-        # If generation changed, this worker is stale → exit immediately
-#        if self.conn_state_var.get() != "Connected":
-#            return
-        #print("DEBUG: worker connected")
+
         try:
             if gen != self.poll_gen: return
             driver = self.control.drivers[self.active_itec]
@@ -450,7 +505,45 @@ class ItecApp(tk.Tk):
     def stop_ramp(self):
         self.control.ramp_active = False
 
+    def fetch_cycle_data(self):
+        for num in range(4):
+            self.step = self.cycle_program.steps[num]
+            self.step.target_voltage = float(self.v_var[num].get())
+            self.step.ramp_rate = float(self.r_var[num].get())
+            self.step.duration_s = float(self.d_var[num].get())
+        for num in range(4):
+            self.step = self.cycle_program.steps[num]
+            print("CYCLE:",num , self.step.target_voltage, self.step.ramp_rate, self.step.duration_s )
+
     # -------- Event handlers -------
+    def on_connect(self):
+        label = self.active_itec
+        if not label:
+            msg = "No ITEC selected"
+            self.message_var.set(msg)
+            self.message_label.config(foreground="green")
+            print(msg)
+            return
+
+        try:
+            ok = self.control.connect_to_itec(label)
+            if not ok:
+                raise RuntimeError("Connect failed")
+
+            self.conn_state_var.set("Connected")
+            self.connect_label.configure(foreground="green")
+
+            self.update_settings()
+            self._restart_polling()
+
+        except Exception as e:
+            msg = "CONNECT ERROR"
+            self.message_var.set(msg)
+            print(msg, e)
+            self.conn_state_var.set("Error")
+            self.connect_label.configure(foreground="red")
+
+    """
     def on_connect(self):
         label = self.active_itec
         if not label:
@@ -477,7 +570,7 @@ class ItecApp(tk.Tk):
             print(msg, e)
             self.conn_state_var.set("Error")
             self.connect_label.configure(foreground="red")
-
+    """
     def on_disconnect(self):
         # Cancel all pending poll workers
         self.poll_gen += 1
@@ -504,45 +597,37 @@ class ItecApp(tk.Tk):
         self.connect_label.configure(foreground="red")
 
     def on_itec_changed(self, event=None):
-        label = self.active_itec
+        new_label = self.itec_var.get()  # <-- get from dropdown, not self.active_itec
         self.poll_gen += 1
-        driver = self.control.drivers[label]
-        if driver.connected: return
-        # --- Disconnect previous ITEC driver (if any) ---
-        if hasattr(self, "active_itec") and self.active_itec in self.control.drivers:
-            old_driver = self.control.drivers[self.active_itec]
-            try:
-                old_driver.disconnect()
-                self.conn_state_var.set("Disconnected")
-                self.connect_label.configure(foreground="red")
-            except Exception as e:
-                msg = "DISCONNECT ERROR"
-                self.message_var.set(msg)
-                self.message_label.config(foreground="red")
-                print(msg, e)
 
-        # --- Ignore placeholder selection ---
-        if label == "Select ITEC…":
+        # Ignore placeholder
+        if new_label == "Select ITEC…":
             self.active_itec = None
             return
 
-        # --- Update GUI's active ITEC label ---
-        self.active_itec = label
+        # Disconnect previous ITEC only if it was real
+        if getattr(self, "active_itec", None) is not None:
+            old_label = self.active_itec
+            old_driver = self.control.drivers.get(old_label)
+            if old_driver and old_driver.connected:
+                try:
+                    old_driver.disconnect()
+                    self.conn_state_var.set("Disconnected")
+                    self.connect_label.configure(foreground="red")
+                except Exception as e:
+                    msg = "DISCONNECT ERROR"
+                    self.message_var.set(msg)
+                    self.message_label.config(foreground="red")
+                    print(msg, e)
 
-        # --- Update ControlManager's active ITEC ---
-        self.control.set_active_itec(label)
-        """ DONT AUTO CONNECT
-        # --- Connect the new ITEC driver ---
-        new_driver = self.control.drivers[label]
-        try:
-            new_driver.connect()
-        except Exception as e:
-           print("Connect error:", e)
+        # Update active ITEC
+        self.active_itec = new_label
 
-        # --- Restart polling for the new device ---
-        self._restart_polling()
-        """
+        # Update control manager
+        self.control.set_active_itec(new_label)
 
+        # Do NOT auto-connect (your choice)
+        # Do NOT restart polling yet
 
     def on_toggle_output(self):
         # Any manual GUI action must disable external control immediately
@@ -575,7 +660,7 @@ class ItecApp(tk.Tk):
             self.control.ramp_rate = 1.0
         # Start ramp if enabled
         if self.ramp_enabled.get():
-            self.control.start_ramp(v)
+            self.control.start_ramp(v,self.control.ramp_rate)
         else:
             self.control.set_voltage(v)
 
@@ -616,3 +701,17 @@ class ItecApp(tk.Tk):
         size = int(self.font_size.get())
         self.data_font.configure(size=size)
 
+    def on_run_cycle(self):
+        """
+        1) get all the params and update the CycleProgram steps
+        2) call cycle_start()
+        :return:
+        """
+        print("on_run_cycle")
+
+        self.fetch_cycle_data()
+        self.cycler.cycle_start()
+
+    def on_stop_cycle(self):
+        print("on_stop_cycle")
+        self.cycler.cycle_halt()

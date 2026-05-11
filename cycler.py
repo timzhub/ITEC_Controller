@@ -3,7 +3,7 @@ import time
 #import control
 #from control import ControlManager
 #from dataclasses import dataclass
-from data_classes import StateVars
+from data_classes import StateVars, CycleProgram
 import time
 
 """
@@ -12,62 +12,99 @@ called from control?
 get_state(self)
     Dwell Start --> Ramp up --> Dwell top --> Ramp down --> Dwell bottom->RampUp_Rate->Vtarg_Start
 """
-STATE_START = 0
-STATE_RAMP_UP = 1
-STATE_RAMP_DOWN = 2
+STATE_START= 0
+STATE_RAMP= 1
+STATE_NEXT_CYCLE=  3
+STATE_HALT = 4
 
 class Cycler:
-    def __init__(self, control: "ControlManager", state: "StateVars"):
+    def __init__(self,  cycle: "CycleProgram", control: "ControlManager"):
+        self.cycle = cycle
         self.control = control
-        self.state = state
-        self.state.State_num = STATE_START
+        self.state = StateVars()
         self.Dwell_Time = 0
-        self.Vtarg = 12.0
-        self.NumCycles = 0
+        self.Ramp_Rate =0.25
+        self.NumCycles = 5
+        self.sub_cycle = 0
         self.ElapsedT = 0.0
+        self.IsRunning = False
 
     def cycle_start(self):
+#        self.state = StateVars()
         self.NumCycles = self.state.NumCycles
-        self.state.State_num = STATE_START
-        self.state.Vset_is = self.state.Vtarg_Start
-        self.Dwell_Time = self.state.Dwell_Start_Time
-        self.control.set_voltage( self.state.Vset_is)
-        self.state.Time_Start = time.time() # s/b a float
+        self.sub_cycle = 0
+        #step = self.cycle.steps[0]
+
+
+        step = self.cycle.steps[0]
+        print("CYCLE:", 0, step.name, step.target_voltage, step.ramp_rate, step.duration_s)
+
+        self.state.Start_Voltage = self.cycle.steps[0].target_voltage
+        self.state.Start_Ramp_Rate = self.cycle.steps[0].ramp_rate
+        self.state.Start_Dwell_Time = self.cycle.steps[0].duration_s
+        #Vtarg = self.cycle.steps[0].target_voltage
+        Vtarg = self.state.Start_Voltage
+        print(f"Setting target at cycle start to {Vtarg}")
+        ramp_rate = self.state.Start_Ramp_Rate
+        self.control.start_ramp(Vtarg, ramp_rate)  # write to VTEC driver
+        self.state.Time_Start = time.time()  # s/b a float
+        self.state.State_num = STATE_RAMP
+        self.IsRunning = True
+        print(f"Start: Cycles:{self.NumCycles}")
+
+    def cycle_halt(self):
+        print(f"Halted at:{self.NumCycles} Cycle")
+        self.NumCycles = 0
+        self.state.State_num = STATE_HALT
+
+
 
     def cycle_handler(self):
-
-        self.ElapsedT = time.time() - self.state.Time_Start_is
-
-        if self.state.State_num == STATE_START:
-            if self.ElapsedT >= self.Dwell_Time:
-                self.state.State_num = STATE_RAMP_UP
-                VTarg = self.state.Vtarg_Up
-                self.state.Vset_is = VTarg # TODO may not need this
-                self.control.ramp_rate = self.state.RampUp_Rate
-                self.control.start_ramp(VTarg) # write to VTEC
+        if not self.IsRunning:
             return
+        self.ElapsedT = time.time() - self.state.Time_Start
+#        print(f"Et: {self.ElapsedT} of {self.state.Target_Dwell_Time}")
+#        Vtarg = self.state.Target_Voltage
+#        print(f"Vtarg={self.state.Target_Voltage} Vset:{Vtarg}")
 
-        if self.state.State_num == STATE_RAMP_UP:
+        if self.state.State_num == STATE_RAMP:
             if not self.control.ramp_active : # means ramp voltage has been hit
-                if self.ElapsedT >= self.Dwell_Time:
-                    self.state.State_num = STATE_RAMP_DOWN
-                    self.Dwell_Time = self.state.Dwell_Down_Time
-                    VTarg = self.state.Vtarg_Down
-                    self.state.Vset_is = VTarg # TODO may not need this
-                    self.control.ramp_rate = self.state.RampDown_Rate
-                    self.control.start_ramp(VTarg) # write to VTEC
+                if self.ElapsedT >= self.state.Target_Dwell_Time:
+                    print("Cycler: RAMP --> NEXT")
+                    self.state.State_num = STATE_NEXT_CYCLE
                     self.state.Time_Start = time.time()  # s/b a float
             return
 
-        if self.state.State_num == STATE_RAMP_DOWN:
-            if not self.control.ramp_active:  # means ramp voltage has been hit
-                if self.ElapsedT >= self.Dwell_Time:
-                    self.state.State_num = STATE_START
-                    self.Dwell_Time = self.state.Dwell_Start_Time
-                    VTarg = self.state.Vtarg_Start
-                    self.state.Vset_is = VTarg # TODO may not need this
-                    self.control.ramp_rate = self.state.RampUp_Rate
-                    self.control.start_ramp(VTarg) # write to VTEC
-                    self.state.Time_Start = time.time()  # s/b a float
-            return
+        if self.state.State_num == STATE_NEXT_CYCLE:
+            # Load next cycle and decrement cycle counter
+            self.sub_cycle +=1
+            if self.sub_cycle == 4:
+                self.sub_cycle = 0
+                self.NumCycles -= 1
+                print(f"Cycles Remaining:{self.NumCycles}")
+                if self.NumCycles == 0:
+                    print("Cycler: No more cycles left--> HALT")
+                    self.state.State_num = STATE_HALT
+                    return
+            #else...
+            cycle_inx = self.sub_cycle
+            print(f"Cycle: NExt sub cycle:{cycle_inx}")
+            # go to start of next cycle
+            self.state.State_num = STATE_RAMP
+            try:
+                self.state.Target_Voltage= self.cycle.steps[cycle_inx].target_voltage
+                self.state.Target_Ramp_Rate= self.cycle.steps[cycle_inx].ramp_rate
+                self.state.Target_Dwell_Time= self.cycle.steps[cycle_inx].duration_s
+                self.state.Time_Start = time.time()  # s/b a float
+            except:
+                print(f"CYCLER FAILURE:{cycle_inx}")
+                self.state.State_num = STATE_HALT
+                return
+            ramp_rate = self.state.Target_Ramp_Rate
+            Vtarg = self.state.Target_Voltage
+            self.control.start_ramp(Vtarg,ramp_rate) # write to VTEC
 
+        if self.state.State_num == STATE_HALT:
+            print("Cycler: HALTED")
+            self.IsRunning = False
+            return

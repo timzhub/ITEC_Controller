@@ -4,10 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Optional
 
-from Itec import ItecDriver
+from Itec import ItecDriver, ItecSim
 from files import load_config, save_config
 
-import threading
 import time
 
 
@@ -102,12 +101,13 @@ class ControlManager:
         if next_v == target:
             self.ramp_active = False
 
-    def start_ramp(self, V_target):
+    def start_ramp(self, V_target, ramp_rate):
         # Force REMOTE mode for exclusive control
         try:
             self.driver.go_remote()
         except Exception:
             pass
+        self.ramp_rate = ramp_rate
         self.ramp_Vtarg = V_target
         self.ramp_active = True
         print(f"Ramp target: {V_target}")
@@ -144,4 +144,14 @@ class ControlManager:
         }
         return settings
 
+    def connect_to_itec(self, label):
+        ip = self.itec_map[label]
 
+        if ip == "SIM":
+            print("Using simulated ITEC")
+            driver = ItecSim()
+        else:
+            driver = ItecDriver(ip)
+
+        self.drivers[label] = driver
+        return driver.connect()

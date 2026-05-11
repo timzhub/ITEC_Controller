@@ -1,6 +1,7 @@
 # ITEC_Controller/files.py
 import os
 import json
+from data_classes import ConfigData, ConfigLimits
 
 CONFIG_DIR = "configs"
 
@@ -26,50 +27,54 @@ def _config_path(label: str) -> str:
     if not os.path.exists(CONFIG_DIR):
         os.makedirs(CONFIG_DIR)
 
-    safe = _sanitize_label(label)
+    safe = _sanitize_label(label) #cleans up file name
     return os.path.join(CONFIG_DIR, f"{safe}.json")
 
 
-def load_config(label: str) -> dict:
+def load_config(label: str) -> ConfigData:
     """
     Load the JSON config for the given ITEC label.
     If the file does not exist, return a default config.
     """
+
     path = _config_path(label)
 
+    # If file does not exist → return default dataclass
     if not os.path.exists(path):
-        # Default config for a new ITEC
-        return {
-            "limits": {
-                "v_min": None,
-                "v_max": None,
-                "i_min": None,
-                "i_max": None,
-            },
-            "safety_enabled": False
-        }
+        return ConfigData()
 
     try:
         with open(path, "r") as f:
-            return json.load(f)
+            data = json.load(f)
+
+        cfg = ConfigData()
+
+        # Load limits
+        limits = data.get("limits", {})
+        cfg.limits = ConfigLimits(
+            v_min=limits.get("v_min"),
+            v_max=limits.get("v_max"),
+            i_min=limits.get("i_min"),
+            i_max=limits.get("i_max"),
+        )
+        return cfg
+
     except Exception:
-        # Corrupt file fallback
-        return {
-            "limits": {
-                "v_min": None,
-                "v_max": None,
-                "i_min": None,
-                "i_max": None,
-            },
-            "safety_enabled": False
-        }
+        # Corrupt file → return defaults
+        return ConfigData()
 
 
-def save_config(label: str, config: dict) -> None:
-    """
-    Save the JSON config for the given ITEC label.
-    """
+def save_config(label: str, cfg: ConfigData) -> None:
     path = _config_path(label)
 
+    data = {
+        "limits": {
+            "v_min": cfg.limits.v_min,
+            "v_max": cfg.limits.v_max,
+            "i_min": cfg.limits.i_min,
+            "i_max": cfg.limits.i_max,
+        }
+    }
+
     with open(path, "w") as f:
-        json.dump(config, f, indent=4)
+        json.dump(data, f, indent=4)
