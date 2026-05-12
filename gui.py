@@ -109,6 +109,11 @@ class ItecApp(tk.Tk):
         self.poll_gen = 0
         self.active_workers = 0
 
+        self.time_remaining_var = tk.StringVar(value="--:--:--")
+        self.state_name_var =  tk.StringVar(value="Not Running")
+        self.cyclenum_var =  tk.StringVar(value="Cycle:0")
+        self.cycle_is_running = False
+
     # --- Layout ---
 
     def _build_widgets(self):
@@ -290,11 +295,14 @@ class ItecApp(tk.Tk):
         )
         self.ramp_check.grid(row=row, column=col, sticky="w", **pad)
 
-        # -------NEW SECTION-------------------------------------------------------------------------
+        # -------NEW SECTION--------------------------------------------------------------------
         section_row +=1
         section = tk.Frame(self, bg="#f0f0f0", padx=10, pady=10, borderwidth=2, relief="groove")
         section.grid(row=section_row, column=0, sticky="nsew") # within the window
         row = 0 ; col = 0 # within this section
+        # --------------------------------------------------------------------------------------
+
+
         # -----------------------------------------------------
         # External JSON Control Toggle
         # -----------------------------------------------------
@@ -336,14 +344,34 @@ class ItecApp(tk.Tk):
             self.d_entry = ttk.Entry(section, textvariable=self.d_var[num], width=10)
             self.d_entry.grid(row=row, column=col, padx=5, pady=3)
 
+        # State Name
+        row = 5; col = 0
+        self.state_name_label = tk.Label(
+            section, textvariable=self.state_name_var,
+            font=("Arial", 12),
+            foreground="white", background="blue"
+            )
+        self.state_name_label.grid(row=row, column=col)
+        self.state_name_label.config(fg="white", bg="blue")
+
+        # Cycle Number
+        col += 1
+        ttk.Label(section,
+                  textvariable=self.cyclenum_var,
+                  font=("Arial", 12)
+                  ).grid(row=row, column=col)
+
+        # Elapsed time
+        col += 1
+        et_label =ttk.Label(section, textvariable=self.time_remaining_var, font=("Arial", 14))
+        et_label.grid(row=row, column=col, columnspan=2)
+
         # Connection status and control
-        row =5 ; col = 0
+        row +=1 ; col = 0
         ttk.Button(section, text="RUN", command=self.on_run_cycle).grid(row=row, column=col, sticky="we", **pad)
 
         col +=1
         ttk.Button(section, text="STOP", command=self.on_stop_cycle).grid(row=row, column=col, sticky="we", **pad)
-
-
         row +=1 ; col = 0
         ttk.Checkbutton(
             section,
@@ -493,6 +521,7 @@ class ItecApp(tk.Tk):
             threading.Thread(target=self._poll_worker, args=(gen,), daemon=True).start()
         # Timestamp
         self._update_clock()
+        self._update_cycle_status()
         self.control.ramp_tick()
         self.cycler.cycle_handler()
         self.after(POLL_MS, self._poll)
@@ -501,6 +530,15 @@ class ItecApp(tk.Tk):
 #        self.time_var.set(time.strftime("%H:%M:%S"))
         self.elapsed_secs = time.time() - self.start_time
         self.time_var.set(time.strftime("%H:%M:%S", time.gmtime(self.elapsed_secs)))
+
+    def _update_cycle_status(self):
+        if self.cycle_is_running:
+            trem = self.cycler.get_time_remaining()
+            self.time_remaining_var.set(time.strftime("TRem:%H:%M:%S", time.gmtime(trem)))
+            cycle_num = self.cycler.get_cycles()
+            self.cyclenum_var.set(f"Cycles:{cycle_num}")
+            cycle_name = self.cycler.get_subcycle_name()
+            self.state_name_var.set(cycle_name)
 
     def stop_ramp(self):
         self.control.ramp_active = False
@@ -511,9 +549,9 @@ class ItecApp(tk.Tk):
             self.step.target_voltage = float(self.v_var[num].get())
             self.step.ramp_rate = float(self.r_var[num].get())
             self.step.duration_s = float(self.d_var[num].get())
-        for num in range(4):
-            self.step = self.cycle_program.steps[num]
-            print("CYCLE:",num , self.step.target_voltage, self.step.ramp_rate, self.step.duration_s )
+        #for num in range(4):
+        #    self.step = self.cycle_program.steps[num]
+        #    print("DEBUG: CYCLE:",num , self.step.target_voltage, self.step.ramp_rate, self.step.duration_s )
 
     # -------- Event handlers -------
     def on_connect(self):
@@ -543,34 +581,6 @@ class ItecApp(tk.Tk):
             self.conn_state_var.set("Error")
             self.connect_label.configure(foreground="red")
 
-    """
-    def on_connect(self):
-        label = self.active_itec
-        if not label:
-            msg = "No ITEC selected"
-            self.message_var.set(msg)
-            self.message_label.config(foreground="green")
-            #self. configure(foreground="red")
-            print(msg)
-            return
-
-        driver = self.control.drivers[label]
-
-        try:
-            driver.connect()
-            self.conn_state_var.set("Connected")
-            self.connect_label.configure(foreground="green")
-            # Reset poll generation and start fresh polling
-            self.update_settings()
-            self._restart_polling()
-
-        except Exception as e:
-            msg = "CONNECT ERROR"
-            self.message_var.set(msg)
-            print(msg, e)
-            self.conn_state_var.set("Error")
-            self.connect_label.configure(foreground="red")
-    """
     def on_disconnect(self):
         # Cancel all pending poll workers
         self.poll_gen += 1
@@ -702,16 +712,14 @@ class ItecApp(tk.Tk):
         self.data_font.configure(size=size)
 
     def on_run_cycle(self):
-        """
-        1) get all the params and update the CycleProgram steps
-        2) call cycle_start()
-        :return:
-        """
         print("on_run_cycle")
-
+        self.cycle_is_running = True
         self.fetch_cycle_data()
         self.cycler.cycle_start()
 
     def on_stop_cycle(self):
         print("on_stop_cycle")
+        self.cycle_is_running = False
+        self.state_name_var.set("Stopped")
+        self.state_name_label.config(fg="red",bg="white")
         self.cycler.cycle_halt()

@@ -1,4 +1,5 @@
 import time
+from itertools import cycle
 
 #import control
 #from control import ControlManager
@@ -24,14 +25,15 @@ class Cycler:
         self.state = StateVars()
         self.Dwell_Time = 0
         self.Ramp_Rate =0.25
-        self.NumCycles = 5
+        self.NumCycles = 0
+        self.MaxCycles = 100 # TODO make a function to write to this
         self.sub_cycle = 0
         self.ElapsedT = 0.0
         self.IsRunning = False
 
     def cycle_start(self):
 #        self.state = StateVars()
-        self.NumCycles = self.state.NumCycles
+        #self.NumCycles = self.state.NumCycles
         self.sub_cycle = 0
         #step = self.cycle.steps[0]
 
@@ -42,23 +44,35 @@ class Cycler:
         self.state.Start_Voltage = self.cycle.steps[0].target_voltage
         self.state.Start_Ramp_Rate = self.cycle.steps[0].ramp_rate
         self.state.Start_Dwell_Time = self.cycle.steps[0].duration_s
+
         #Vtarg = self.cycle.steps[0].target_voltage
         Vtarg = self.state.Start_Voltage
         print(f"Setting target at cycle start to {Vtarg}")
         ramp_rate = self.state.Start_Ramp_Rate
         self.control.start_ramp(Vtarg, ramp_rate)  # write to VTEC driver
+        self.ElapsedT = self.state.Start_Dwell_Time
         self.state.Time_Start = time.time()  # s/b a float
         self.state.State_num = STATE_RAMP
         self.IsRunning = True
         print(f"Start: Cycles:{self.NumCycles}")
 
     def cycle_halt(self):
-        print(f"Halted at:{self.NumCycles} Cycle")
-        self.NumCycles = 0
+        print(f"User Halted at:{self.NumCycles} Cycle")
         self.state.State_num = STATE_HALT
 
+    def get_time_remaining(self) -> float :
+        trem =  self.state.Target_Dwell_Time - self.ElapsedT
+        if trem <= 0: trem = 0
+        return trem
 
+    def get_cycles(self) -> int:
+        print("Get Cycles", self.NumCycles)
+        return self.NumCycles
 
+    def get_subcycle_name(self):
+        index = self.sub_cycle
+        name = self.cycle.steps[index].name
+        return name
     def cycle_handler(self):
         if not self.IsRunning:
             return
@@ -80,10 +94,10 @@ class Cycler:
             self.sub_cycle +=1
             if self.sub_cycle == 4:
                 self.sub_cycle = 0
-                self.NumCycles -= 1
-                print(f"Cycles Remaining:{self.NumCycles}")
-                if self.NumCycles == 0:
-                    print("Cycler: No more cycles left--> HALT")
+                self.NumCycles += 1
+                self.state.NumCycles = self.NumCycles
+                print(f"Cycles:{self.NumCycles}")
+                if self.NumCycles == self.MaxCycles:
                     self.state.State_num = STATE_HALT
                     return
             #else...
