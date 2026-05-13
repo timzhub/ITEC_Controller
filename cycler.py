@@ -72,6 +72,8 @@ class Cycler:
     def get_subcycle_name(self):
         name = self.state.Name
         return name
+    def get_subcycle_number(self):
+        return self.sub_cycle
 
     def cycle_handler(self):
         if not self.IsRunning:

@@ -3,6 +3,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 from tkinter import messagebox
+import math # to detect "nan" values
 import time
 import threading
 import traceback
@@ -16,6 +17,8 @@ from cycler import Cycler
 
 POLL_MS = 1000  # mSecs
 INTERMSG_DELAY = 0.2 # secs
+
+REVISION = "REV(1.0.0)"
 
 class ItecApp(tk.Tk):
     def __init__(self, control: ControlManager):
@@ -33,7 +36,7 @@ class ItecApp(tk.Tk):
 
         self.active_itec = list(self.control.itec_map.keys())[1]   # default selection
 
-        self.title("Single ITEC Controller")
+        self.title("Single ITEC Controller: "+REVISION)
         self.resizable(False, False)
 
         # Global default font stays unchanged
@@ -324,7 +327,8 @@ class ItecApp(tk.Tk):
             row = num + 1 # skip titles above
             step = self.cycle_program.steps[num]
             print("DEBUG:", step.target_voltage)
-            ttk.Label(section, text=step.name).grid(row=row, column=col, padx=5, pady=3)
+            color = self.cycle_program.cycle_colors[num]
+            ttk.Label(section, text=step.name, foreground="white", background=color).grid(row=row, column=col, padx=5, pady=3)
 
             # Target Voltage
             col +=1
@@ -349,10 +353,10 @@ class ItecApp(tk.Tk):
         self.state_name_label = tk.Label(
             section, textvariable=self.state_name_var,
             font=("Arial", 12),
-            foreground="white", background="blue"
+            foreground="white", background="black"
             )
         self.state_name_label.grid(row=row, column=col)
-        self.state_name_label.config(fg="white", bg="blue")
+#        self.state_name_label.config(fg="white", bg="blue")
 
         # Cycle Number
         col += 1
@@ -458,19 +462,73 @@ class ItecApp(tk.Tk):
         Runs on the Tkinter thread.
         Updates GUI variables and clock.
         """
+
         self.volt_var.set(f"{v:.4f}")
         self.curr_var.set(f"{i:.4f}")
         self.pow_var.set(f"{p:.4f}")
         if self.cycle_is_running:
             self.vset_var.set(f"{vs:.4f}")
-        # Status indicator
-        self.status_var.set("OK")
+            if any(math.isnan(x) for x in (v, i, p)):
+                self.message_var.set("DEBUG: Nans active, on_connect invoked")
+                self.message_label.config(foreground="red")
+                print("DEBUG: Nans active,Calling MY ON_CONNECT")
+                self.on_connect()
 
     def _poll_worker(self, gen):
-        """
-        Runs in a background thread.
-        Only used to access network LAN values that can cause delays.
-        """
+        self.active_workers += 1
+        try:
+            if gen != self.poll_gen:
+                raise Exception("stale")
+
+            driver = self.control.drivers[self.active_itec]
+
+            # DO NOT RETURN EARLY HERE
+            # Let read_* handle reconnection
+            v = i = p = vs = float('nan')
+
+            try:
+                v = driver.read_voltage()
+                if gen != self.poll_gen:
+                    raise Exception("stale")
+
+                time.sleep(INTERMSG_DELAY)
+
+                i = driver.read_current()
+                if gen != self.poll_gen:
+                    raise Exception("stale")
+
+                time.sleep(INTERMSG_DELAY)
+
+                p = v * i
+                vs = self.control.get_last_Vset()
+
+            except Exception as e:
+                # Soft fail
+                self.after(0, lambda: (
+                    self.message_label.config(foreground="red"),
+                    self.message_var.set("Polling ERROR"),
+                    self.status_var.set("ERROR")
+                ))
+
+            # If stale after reads
+            if gen != self.poll_gen:
+                raise Exception("stale")
+
+            # GUI update
+            self.after(0, lambda: self._update_gui_from_poll(v, i, p, vs))
+
+        finally:
+            # ALWAYS RUNS
+            self.active_workers -= 1
+            if self.active_workers > 1:
+                msg = f"[WORKER BACKLOG] end gen={gen}, active={self.active_workers}"
+                self.after(0, lambda: (
+                    self.message_label.config(foreground="yellow"),
+                    self.message_var.set(msg),
+                    print(msg)
+                ))
+    """
+    def _poll_worker(self, gen):
         self.active_workers += 1  # backlog counter
 
         try:
@@ -486,6 +544,7 @@ class ItecApp(tk.Tk):
 
             try:
                 v = driver.read_voltage()
+
                 if gen != self.poll_gen:
                     print("poll worker stale v")
                     return
@@ -505,6 +564,7 @@ class ItecApp(tk.Tk):
 
             except Exception as e:
                 # Soft-fail: log, show message, but keep pipeline alive
+                v = i = p = vs = float('nan')
                 if gen == self.poll_gen:
                     msg = "Polling ERROR"
                     print(msg, e)
@@ -514,7 +574,6 @@ class ItecApp(tk.Tk):
                         self.message_var.set(msg),
                         self.status_var.set("ERROR")
                     ))
-                # v, i, p, vs stay as NaN
 
             # If generation changed after reads, drop results
             if gen != self.poll_gen:
@@ -529,11 +588,11 @@ class ItecApp(tk.Tk):
                 msg = f"[WORKER BACKLOG] end gen={gen}, active={self.active_workers}"
                 # Schedule GUI update on main thread
                 self.after(0, lambda: (
-                    self.message_label.config(foreground="yellow"),
+                    self.message_label.config(foreground="blue"),
                     self.message_var.set(msg),
                     print(msg)
                 ))
-
+    """
     def _poll(self):
         gen = self.poll_gen
 
@@ -543,17 +602,16 @@ class ItecApp(tk.Tk):
         if self.active_workers > 1:
             # Show backlog warning
             msg = f"Backlog pause: gen={gen}, active={self.active_workers}"
-            self.message_label.config(foreground="blue")
+            self.message_label.config(foreground="red")
             self.message_var.set(msg)
             print(msg)
         else:
             # Clear backlog warning when backlog is gone
             self.message_label.config(foreground="black")
-            self.message_var.set("")
-
+            self.message_var.set("Polling Ok")
             # Safe to spawn a new worker
             threading.Thread(
-                target=self._poll_worker,
+                target=self._poll_worker, # POLL WORKER CALLED HERE
                 args=(gen,),
                 daemon=True
             ).start()
@@ -577,12 +635,17 @@ class ItecApp(tk.Tk):
     def _update_cycle_status(self):
         if self.cycle_is_running:
             trem = self.cycler.get_time_remaining()
-            self.time_remaining_var.set(time.strftime("TRem:%H:%M:%S", time.gmtime(trem)))
-            if trem ==0 :
-                cycle_num = self.cycler.get_cycles()
-                self.cyclenum_var.set(f"Cycles:{cycle_num}")
+            self.time_remaining_var.set(time.strftime("TRem: %H:%M:%S", time.gmtime(trem)))
+            cycle_num = self.cycler.get_cycles()
+            self.cyclenum_var.set(f"Cycles:{cycle_num}")
             cycle_name = self.cycler.get_subcycle_name()
+            this_subcycle = self.cycler.get_subcycle_number()
+
             self.state_name_var.set(cycle_name)
+            color = self.cycle_program.cycle_colors[this_subcycle]
+            self.state_name_label.config(bg=color)
+        else: # cycle isnt running
+            self.message_var.set("Cycle Stopped")
 
     def stop_ramp(self):
         self.control.ramp_active = False
