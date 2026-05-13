@@ -31,7 +31,7 @@ class ControlManager:
         self.ramp_rate = 1.0  # V/s
 
         self.load_for_active()
-
+        self.vs = 12.0 # Vset local
 
     # ------------------------------------------------------------
     # JSON CONFIG HANDLING (per‑ITEC)
@@ -73,6 +73,7 @@ class ControlManager:
 
         try:
             Vset_now = self.driver.read_Vset()
+            self.vs = Vset_now
         except Exception:
             self.ramp_active = False
             return
@@ -135,6 +136,7 @@ class ControlManager:
         Is = self.driver.read_Iset()
         time.sleep(.2)
         Vs = self.driver.read_Vset()
+        self.vs = Vs # save so it can be read back
         time.sleep(.2)
         Pon = self.driver.read_power_en()
         settings = {
@@ -155,3 +157,12 @@ class ControlManager:
 
         self.drivers[label] = driver
         return driver.connect()
+
+    def get_last_Vset(self) -> float:
+        return self.vs
+
+    def get_last_Vtarg(self):
+        return self.ramp_Vtarg
+
+    def get_ramp_active(self):
+        return self.ramp_active

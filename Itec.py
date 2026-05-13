@@ -135,7 +135,8 @@ class ItecDriver:
                 return resp
             except Exception as e:
                 print(f"[ITEC {self.name}] Query failed:", e)
-                # Drop socket and mark disconnected
+
+                # Drop socket
                 try:
                     self.sock.close()
                 except Exception:
@@ -143,25 +144,28 @@ class ItecDriver:
                 self.sock = None
                 self.connected = False
 
-                # Optional: one retry after short delay
+                # Retry once
                 time.sleep(TCP_RETRY_DELAY)
-                self._ensure_connected()
                 try:
+                    self._ensure_connected()
                     data = (cmd + "\n").encode()
                     self.sock.sendall(data)
                     resp = self._recv_line()
                     return resp
                 except Exception as e2:
                     print(f"[ITEC {self.name}] Query retry failed:", e2)
+
+                    # Drop socket again
                     try:
                         self.sock.close()
                     except Exception:
                         pass
                     self.sock = None
                     self.connected = False
-                    raise
 
-    # ---------- Convenience methods ----------
+                    # *** KEY CHANGE: DO NOT RAISE ***
+                    # Return a sentinel so read_*() can convert to float('nan')
+                    return "nan"    # ---------- Convenience methods ----------
 
     def read_Vset(self) -> float:
         if self.connected:

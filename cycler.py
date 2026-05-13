@@ -40,7 +40,7 @@ class Cycler:
 
         step = self.cycle.steps[0]
         print("CYCLE:", 0, step.name, step.target_voltage, step.ramp_rate, step.duration_s)
-
+        self.state.Name = self.cycle.steps[0].name
         self.state.Start_Voltage = self.cycle.steps[0].target_voltage
         self.state.Start_Ramp_Rate = self.cycle.steps[0].ramp_rate
         self.state.Start_Dwell_Time = self.cycle.steps[0].duration_s
@@ -70,9 +70,9 @@ class Cycler:
         return self.NumCycles
 
     def get_subcycle_name(self):
-        index = self.sub_cycle
-        name = self.cycle.steps[index].name
+        name = self.state.Name
         return name
+
     def cycle_handler(self):
         if not self.IsRunning:
             return
@@ -102,10 +102,11 @@ class Cycler:
                     return
             #else...
             cycle_inx = self.sub_cycle
-            print(f"Cycle: NExt sub cycle:{cycle_inx}")
+            print(f"Cycle: Next sub cycle:{cycle_inx}")
             # go to start of next cycle
             self.state.State_num = STATE_RAMP
             try:
+                self.state.Name = self.cycle.steps[cycle_inx].name
                 self.state.Target_Voltage= self.cycle.steps[cycle_inx].target_voltage
                 self.state.Target_Ramp_Rate= self.cycle.steps[cycle_inx].ramp_rate
                 self.state.Target_Dwell_Time= self.cycle.steps[cycle_inx].duration_s

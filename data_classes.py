@@ -4,6 +4,7 @@ from typing import List
 @dataclass
 class StateVars:
     #-------- Configuration -------
+    Name : str = "no name assigned"
     Target_Voltage: float = 10.0
     Target_Ramp_Rate: float = 0.1
     Target_Dwell_Time: float = 10 # seconds
@@ -25,12 +26,10 @@ class ConfigData:
 
 #-------------------- cycler data -----------------------------------
 #initiators
-RATE_RAMP = 0.1 # V/s
-SECS_DWELL = 10 # seconds
-V_START = 11.5
-V_TOP = 12.5
-V_BOTTOM = 13.5
-V_END = 14.5
+START_V= 12.7;  START_RAMP= 0.1;    START_DWELL= 60
+TOP_V= 14.8;    TOP_RAMP= 0.05;      TOP_DWELL= 120
+BOTTOM_V= 13.0; BOTTOM_RAMP= 0.1;   BOTTOM_DWELL= 60
+END_V= 10.8;    END_RAMP= 0.05;      END_DWELL= 120
 
 @dataclass
 class CycleStep:
@@ -43,9 +42,9 @@ class CycleStep:
 @dataclass
 class CycleProgram:
     steps: List[CycleStep] = field(default_factory=lambda: [
-        CycleStep("Start", V_START,  RATE_RAMP, SECS_DWELL),
-        CycleStep("Top",   V_TOP,    RATE_RAMP, SECS_DWELL),
-        CycleStep("Bottom",V_BOTTOM, RATE_RAMP, SECS_DWELL),
-        CycleStep("End",   V_START,  RATE_RAMP, SECS_DWELL),
+        CycleStep("Start", START_V,  START_RAMP, START_DWELL),
+        CycleStep("Top",   TOP_V,    TOP_RAMP, TOP_DWELL),
+        CycleStep("Bottom",BOTTOM_V, BOTTOM_RAMP, BOTTOM_DWELL),
+        CycleStep("End",   END_V,  END_RAMP, END_DWELL),
     ])
 #"""
