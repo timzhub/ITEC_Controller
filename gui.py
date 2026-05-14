@@ -3,22 +3,22 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 from tkinter import messagebox
+from tkinter import filedialog
 import math # to detect "nan" values
 import time
 import threading
-import traceback
-import winsound
-
-import cycler
-from data_classes import StateVars
+import files
 from control import ControlManager
-from data_classes import StateVars, CycleProgram
+from data_classes import StateVars, CycleProgram, CycleStep
 from cycler import Cycler
 
 POLL_MS = 1000  # mSecs
 INTERMSG_DELAY = 0.2 # secs
 
-REVISION = "REV(1.0.0)"
+REVISION = "REV(1.2.0)"
+#1.1.1 improved poll worker to handle errors
+#1.2.0 added JSON load of cycles
+
 
 class ItecApp(tk.Tk):
     def __init__(self, control: ControlManager):
@@ -28,8 +28,7 @@ class ItecApp(tk.Tk):
 #        self.geometry("450x550")
         self.control = control
         self.state_vars = StateVars()
-
-        self.cycler = Cycler(self.cycle_program, self.control)
+        self.cycler = Cycler(self.cycle_program, self.control, self.state_vars)
 
         self.control.gui = self   # allow control to disable external control
         self.protocol("WM_DELETE_WINDOW", self.on_exit)
@@ -107,8 +106,6 @@ class ItecApp(tk.Tk):
         self.status_var = tk.StringVar(value="Status: Idle")
         self.time_var = tk.StringVar(value="--:--:--")
         self.conn_state_var = tk.StringVar(value="Disconnected")
-        # Polling starts only after user selects a real ITEC
-        self.polling_started = False
         self.poll_gen = 0
         self.active_workers = 0
 
@@ -117,6 +114,11 @@ class ItecApp(tk.Tk):
         self.cyclenum_var =  tk.StringVar(value="Cycle:0")
         self.cycle_is_running = False
 
+        # Create lists to hold the StringVars for each cycle step
+        self.step_name_vars = []
+        self.step_voltage_vars = []
+        self.step_ramp_vars = []
+        self.step_duration_vars = []
     # --- Layout ---
 
     def _build_widgets(self):
@@ -164,11 +166,11 @@ class ItecApp(tk.Tk):
         ttk.Button(section, text="Disconnect", command=self.on_disconnect).grid(row=row, column=col, sticky="we", **pad)
 
         col +=1
-        self.connect_label = tk.Label(
+        self.connect_label = ttk.Label(
             section,
             textvariable=self.conn_state_var,
-            bg="White",
-            fg="black",
+            background="White",
+            foreground="black",
             width=10,
             relief="groove"
         )
@@ -211,7 +213,7 @@ class ItecApp(tk.Tk):
         section_row += 1
         section = tk.Frame(self, bg="#f0f0f0", padx=10, pady=10, borderwidth=2, relief="groove")
         section.grid(row=section_row, column=0, sticky="nsew")  # within the window
-        row = 0;
+        row = 0
         col = 0  # within this section
         # -------------------------------------------------------------------------------------------
 
@@ -305,77 +307,88 @@ class ItecApp(tk.Tk):
         row = 0 ; col = 0 # within this section
         # --------------------------------------------------------------------------------------
 
-
-        # -----------------------------------------------------
-        # External JSON Control Toggle
-        # -----------------------------------------------------
-
-        #--------------- CYCLE CONTROLS ------------------------------------
-        self.v_var = []
-        self.r_var = []
-        self.d_var = []
-        # Column headers
-        headers = ["Step", "Target_V (V)", "Ramp Rate (V/s)", "Duration (s)"]
-        for col, text in enumerate(headers):
-            ttk.Label(section, text=text, font=("TkDefaultFont", 10, "bold")).grid(
-                row=0, column=col, padx=5, pady=5
-            )
-
-        for num in range(4):
-            # Name
-            col = 0
-            row = num + 1 # skip titles above
-            step = self.cycle_program.steps[num]
-            print("DEBUG:", step.target_voltage)
-            color = self.cycle_program.cycle_colors[num]
-            ttk.Label(section, text=step.name, foreground="white", background=color).grid(row=row, column=col, padx=5, pady=3)
-
-            # Target Voltage
-            col +=1
-            self.v_var.append(tk.StringVar(value=str(step.target_voltage)))
-            self.v_entry = ttk.Entry(section, textvariable=self.v_var[num], width=10)
-            self.v_entry.grid(row=row, column=col, padx=5, pady=3)
-
-            col +=1
-            # Ramp Rate
-            self.r_var.append(tk.StringVar(value=str(step.ramp_rate)))
-            self.r_entry = ttk.Entry(section, textvariable=self.r_var[num], width=10)
-            self.r_entry.grid(row=row, column=col, padx=5, pady=3)
-
-            col +=1
-            # Duration
-            self.d_var.append(tk.StringVar(value=str(step.duration_s)))
-            self.d_entry = ttk.Entry(section, textvariable=self.d_var[num], width=10)
-            self.d_entry.grid(row=row, column=col, padx=5, pady=3)
-
-        # State Name
-        row = 5; col = 0
-        self.state_name_label = tk.Label(
+        # ACTIVE State Name
+        row = 0
+        col = 0
+        self.state_name_label = ttk.Label(
             section, textvariable=self.state_name_var,
-            font=("Arial", 12),
+            width=10, font=("Arial", 10),
             foreground="white", background="black"
-            )
-        self.state_name_label.grid(row=row, column=col)
-#        self.state_name_label.config(fg="white", bg="blue")
+        )
+        self.state_name_label.grid(pady=10, row=row, column=col)
+        #        self.state_name_label.config(fg="white", bg="blue")
 
         # Cycle Number
         col += 1
         ttk.Label(section,
                   textvariable=self.cyclenum_var,
-                  font=("Arial", 12)
-                  ).grid(row=row, column=col)
+                  font=("Arial", 10)
+                  ).grid(pady=5, row=row, column=col)
 
         # Elapsed time
         col += 1
-        et_label =ttk.Label(section, textvariable=self.time_remaining_var, font=("Arial", 14))
-        et_label.grid(row=row, column=col, columnspan=2)
+        et_label = ttk.Label(section, textvariable=self.time_remaining_var, font=("Arial", 10))
+        et_label.grid(pady=5, row=row, column=col, columnspan=2)
 
-        # Connection status and control
+        #--------------- CYCLE CONTROLS ------------------------------------
+
+        # Column headers
+        row +=1
+        headers = ["Step", "Target_V (V)", "Ramp Rate (V/s)", "Duration (s)"]
+        for col, text in enumerate(headers):
+            ttk.Label(section, text=text, font=("TkDefaultFont", 10, "bold")).grid(
+                row=row, column=col, padx=5, pady=5
+            )
+
+        col = 0
+        row = 2
+        for idx, step in enumerate(self.cycle_program.steps):
+            name_var = tk.StringVar(value=step.name)
+            volt_var = tk.StringVar(value=str(step.target_voltage))
+            ramp_var = tk.StringVar(value=str(step.ramp_rate))
+            dur_var = tk.StringVar(value=str(step.duration_s))
+            self.step_name_vars.append(name_var)
+            self.step_voltage_vars.append(volt_var)
+            self.step_ramp_vars.append(ramp_var)
+            self.step_duration_vars.append(dur_var)
+            color = self.cycle_program.colors[idx]
+            tk.Entry(section, width=10, font=("TkDefaultFont", 10, "bold"),
+                     textvariable=name_var,background=color,foreground="white").grid(row = row , column=col)
+            tk.Entry(section, width=10, font=("TkDefaultFont", 10, "bold"),
+                     textvariable=volt_var).grid(row = row , column=col+1)
+            tk.Entry(section, width=10, font=("TkDefaultFont", 10, "bold"),
+                     textvariable=ramp_var).grid(row = row , column=col+2)
+            tk.Entry(section, width=10, font=("TkDefaultFont", 10, "bold"),
+                     textvariable=dur_var).grid(row = row , column=col+3)
+            row +=1
+
+        # Cycler controls
+        style = ttk.Style()
+        style.configure("RunButton.TButton", font=("Arial", 10, "bold"),foreground="green")
         row +=1 ; col = 0
-        ttk.Button(section, text="RUN", command=self.on_run_cycle).grid(row=row, column=col, sticky="we", **pad)
+        ttk.Button(section, text="RUN",
+            command=self.on_run_cycle,
+            style="RunButton.TButton"
+        ).grid(row=row, column=col, sticky="we", **pad)
+
+        style.configure("StopButton.TButton", font=("Arial", 10, "bold"),foreground="red")
+        col +=1
+        ttk.Button(section, text="STOP",
+            command=self.on_stop_cycle,
+            style="StopButton.TButton"
+        ).grid(row=row, column=col, sticky="we", **pad)
 
         col +=1
-        ttk.Button(section, text="STOP", command=self.on_stop_cycle).grid(row=row, column=col, sticky="we", **pad)
+        ttk.Button(section, text="SAVE...",
+            command=self.on_save_cycle
+        ).grid(row=row, column=col, sticky="we", **pad)
+
+        col +=1
+        ttk.Button(section, text="LOAD...",
+            command=self.on_load_cycle
+        ).grid(row=row, column=col, sticky="we", **pad)
+
+
         row +=1 ; col = 0
         ttk.Checkbutton(
             section,
@@ -475,50 +488,73 @@ class ItecApp(tk.Tk):
                 self.on_connect()
 
     def _poll_worker(self, gen):
+        """
+        Runs in a background thread.
+        Bulletproof version:
+          - never returns early
+          - always decrements active_workers
+          - stale workers never update GUI
+          - read errors become NaNs + ERROR status
+        """
         self.active_workers += 1
+
         try:
+            driver = self.control.drivers[self.active_itec]
+
+            # Default to NaNs so any failure is safe
+            v = i = p = vs = float('nan')
+
+            # ---------- STALE CHECK BEFORE WORK ----------
             if gen != self.poll_gen:
                 raise Exception("stale")
 
-            driver = self.control.drivers[self.active_itec]
-
-            # DO NOT RETURN EARLY HERE
-            # Let read_* handle reconnection
-            v = i = p = vs = float('nan')
-
             try:
+                # ---- VOLTAGE ----
                 v = driver.read_voltage()
                 if gen != self.poll_gen:
                     raise Exception("stale")
 
                 time.sleep(INTERMSG_DELAY)
 
+                # ---- CURRENT ----
                 i = driver.read_current()
                 if gen != self.poll_gen:
                     raise Exception("stale")
 
                 time.sleep(INTERMSG_DELAY)
 
+                # ---- POWER (local calc) ----
                 p = v * i
+
+                # ---- VSET (cached, no LAN) ----
                 vs = self.control.get_last_Vset()
 
             except Exception as e:
-                # Soft fail
+                # If this is a stale worker, re-raise so finally runs and we don't touch GUI
+                if "stale" in str(e):
+                    raise
+
+                # Soft fail for read/comms errors: keep worker + poll loop alive
                 self.after(0, lambda: (
                     self.message_label.config(foreground="red"),
                     self.message_var.set("Polling ERROR"),
                     self.status_var.set("ERROR")
                 ))
+                # v, i, p, vs remain NaN
 
-            # If stale after reads
+            # ---------- FINAL STALE CHECK BEFORE GUI UPDATE ----------
             if gen != self.poll_gen:
                 raise Exception("stale")
 
-            # GUI update
+            # ---------- GUI UPDATE ON MAIN THREAD ----------
             self.after(0, lambda: self._update_gui_from_poll(v, i, p, vs))
 
+        except Exception as e:
+            # Last-resort logging so a crash never silently kills the worker
+            print(f"_poll_worker crashed: gen={gen}", e)
+
         finally:
-            # ALWAYS RUNS
+            # ALWAYS runs: guarantees backlog recovery
             self.active_workers -= 1
             if self.active_workers > 1:
                 msg = f"[WORKER BACKLOG] end gen={gen}, active={self.active_workers}"
@@ -527,72 +563,7 @@ class ItecApp(tk.Tk):
                     self.message_var.set(msg),
                     print(msg)
                 ))
-    """
-    def _poll_worker(self, gen):
-        self.active_workers += 1  # backlog counter
 
-        try:
-            # If generation changed, drop this worker
-            if gen != self.poll_gen:
-                return
-
-            driver = self.control.drivers[self.active_itec]
-
-            # IMPORTANT: do NOT bail out just because connected is False.
-            # Let read_*() / _query() handle reconnect attempts.
-            v = i = p = vs = float('nan')
-
-            try:
-                v = driver.read_voltage()
-
-                if gen != self.poll_gen:
-                    print("poll worker stale v")
-                    return
-                time.sleep(INTERMSG_DELAY)
-
-                i = driver.read_current()
-                if gen != self.poll_gen:
-                    print("poll worker stale i")
-                    return
-                time.sleep(INTERMSG_DELAY)
-
-                # Compute power locally to save a query
-                p = v * i
-
-                # Use last Vset from control (no LAN query)
-                vs = self.control.get_last_Vset()
-
-            except Exception as e:
-                # Soft-fail: log, show message, but keep pipeline alive
-                v = i = p = vs = float('nan')
-                if gen == self.poll_gen:
-                    msg = "Polling ERROR"
-                    print(msg, e)
-                    # Schedule GUI updates on main thread
-                    self.after(0, lambda: (
-                        self.message_label.config(foreground="red"),
-                        self.message_var.set(msg),
-                        self.status_var.set("ERROR")
-                    ))
-
-            # If generation changed after reads, drop results
-            if gen != self.poll_gen:
-                return
-
-            # Push values to GUI on main thread
-            self.after(0, lambda: self._update_gui_from_poll(v, i, p, vs))
-
-        finally:
-            self.active_workers -= 1  # backlog counter
-            if self.active_workers > 1:
-                msg = f"[WORKER BACKLOG] end gen={gen}, active={self.active_workers}"
-                # Schedule GUI update on main thread
-                self.after(0, lambda: (
-                    self.message_label.config(foreground="blue"),
-                    self.message_var.set(msg),
-                    print(msg)
-                ))
-    """
     def _poll(self):
         gen = self.poll_gen
 
@@ -602,19 +573,21 @@ class ItecApp(tk.Tk):
         if self.active_workers > 1:
             # Show backlog warning
             msg = f"Backlog pause: gen={gen}, active={self.active_workers}"
-            self.message_label.config(foreground="red")
+            self.message_label.config(foreground="blue")
             self.message_var.set(msg)
             print(msg)
         else:
-            # Clear backlog warning when backlog is gone
+            # Backlog cleared — reset GUI state
             self.message_label.config(foreground="black")
-            self.message_var.set("Polling Ok")
-            # Safe to spawn a new worker
+            self.message_var.set("")
+
+            # Always spawn a new worker when backlog is clear
             threading.Thread(
-                target=self._poll_worker, # POLL WORKER CALLED HERE
+                target=self._poll_worker,
                 args=(gen,),
                 daemon=True
             ).start()
+
         # ---------------------------------------------------------
         # MAIN THREAD TASKS (GUI-SAFE)
         # ---------------------------------------------------------
@@ -622,10 +595,12 @@ class ItecApp(tk.Tk):
         self._update_cycle_status()
         self.control.ramp_tick()
         self.cycler.cycle_handler()
+
         # ---------------------------------------------------------
         # SCHEDULE NEXT POLL
         # ---------------------------------------------------------
         self.after(POLL_MS, self._poll)
+
 
     def _update_clock(self):
 #        self.time_var.set(time.strftime("%H:%M:%S"))
@@ -642,23 +617,13 @@ class ItecApp(tk.Tk):
             this_subcycle = self.cycler.get_subcycle_number()
 
             self.state_name_var.set(cycle_name)
-            color = self.cycle_program.cycle_colors[this_subcycle]
-            self.state_name_label.config(bg=color)
+            color = self.cycle_program.colors[this_subcycle]
+            self.state_name_label.config(background =color)
         else: # cycle isnt running
             self.message_var.set("Cycle Stopped")
 
     def stop_ramp(self):
         self.control.ramp_active = False
-
-    def fetch_cycle_data(self):
-        for num in range(4):
-            self.step = self.cycle_program.steps[num]
-            self.step.target_voltage = float(self.v_var[num].get())
-            self.step.ramp_rate = float(self.r_var[num].get())
-            self.step.duration_s = float(self.d_var[num].get())
-        #for num in range(4):
-        #    self.step = self.cycle_program.steps[num]
-        #    print("DEBUG: CYCLE:",num , self.step.target_voltage, self.step.ramp_rate, self.step.duration_s )
 
     # -------- Event handlers -------
     def on_connect(self):
@@ -822,12 +787,82 @@ class ItecApp(tk.Tk):
         print("on_run_cycle")
         self.cycle_is_running = True
         self.fetch_cycle_data()
+        print("BEFORE RUN:", [(s.name, s.target_voltage) for s in self.cycle_program.steps])
         self.cycler.cycle_start()
-        self.state_name_label.config(fg="white", bg="blue")
+        self.state_name_label.config(foreground="white", background="blue")
 
     def on_stop_cycle(self):
         print("on_stop_cycle")
         self.cycle_is_running = False
         self.state_name_var.set("Stopped")
-        self.state_name_label.config(fg="red",bg="white")
+        self.state_name_label.config(foreground="red", background="white")
         self.cycler.cycle_halt()
+
+    # ------------- load and save cycle program functions ------------------------------
+
+    def fetch_cycle_data(self):
+        for idx, step in enumerate(self.cycle_program.steps):
+            step = self.cycle_program.steps[idx]
+            volt_var = self.step_voltage_vars[idx].get()
+            step.target_voltage = float(volt_var)
+            ramp_var = self.step_ramp_vars[idx].get()
+            step.ramp_rate = float(ramp_var)
+            duration_var = self.step_duration_vars[idx].get()
+            step.duration_s = float(duration_var)
+        #print("FETCHED",self.cycle_program.steps)
+
+    def apply_cycle_gui_to_program(self):
+        for idx, step in enumerate(self.cycle_program.steps):
+            #print("loading ",step.name,step.target_voltage)
+            step.name = self.step_name_vars[idx].get()
+            step.target_voltage = float(self.step_voltage_vars[idx].get())
+            step.ramp_rate = float(self.step_ramp_vars[idx].get())
+            step.duration_s = float(self.step_duration_vars[idx].get())
+
+    def update_cycle_gui_fields(self):
+        for idx, step in enumerate(self.cycle_program.steps):
+            self.step_name_vars[idx].set(step.name)
+            self.step_voltage_vars[idx].set(step.target_voltage)
+            self.step_ramp_vars[idx].set(step.ramp_rate)
+            self.step_duration_vars[idx].set(step.duration_s)
+
+    def on_load_cycle(self):
+        path = filedialog.askopenfilename(
+            title="Load Cycle Program",
+            filetypes=[("JSON Files", "*.json")]
+        )
+        if not path:
+            return
+        program = files.load_cycle_program(path)
+        if program is None:
+            self.message_var.set("Failed to load cycle file")
+            self.message_label.config(foreground="red")
+            return
+        # Replace the existing program
+        self.cycle_program = program
+        self.cycler.cycle = self.cycle_program  # ← THIS LINE IS REQUIRED
+        self.cycler.cycle_program = program
+        self.cycler.state = StateVars()
+
+        # Push values into GUI fields
+        self.update_cycle_gui_fields()
+        self.update_idletasks() # force updatE
+        self.message_var.set("Cycle loaded")
+        self.message_label.config(foreground="green")
+        #print("AFTER LOAD:", [(s.name, s.target_voltage) for s in self.cycle_program.steps])
+
+    def on_save_cycle(self):
+        path = filedialog.asksaveasfilename(
+            title="Save Cycle Program",
+            defaultextension=".json",
+            filetypes=[("JSON Files", "*.json")]
+        )
+        if not path:
+            return
+        # Pull GUI values into the program object
+        self.fetch_cycle_data()
+        self.cycler.cycle = self.cycle_program  # ← keep Cycler in sync
+        files.save_cycle_program(path, self.cycle_program)
+        self.message_var.set("Cycle saved")
+        self.message_label.config(foreground="green")
+

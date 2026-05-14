@@ -78,3 +78,76 @@ def save_config(label: str, cfg: ConfigData) -> None:
 
     with open(path, "w") as f:
         json.dump(data, f, indent=4)
+
+import json
+import os
+from data_classes import CycleStep, CycleProgram
+
+# ---------------------------------------------------------
+# LOAD CYCLE PROGRAM FROM JSON
+# ---------------------------------------------------------
+# ---------------------------------------------------------
+# LOAD CYCLE PROGRAM FROM JSON
+# ---------------------------------------------------------
+def load_cycle_program(path: str) -> CycleProgram:
+    if not os.path.exists(path):
+        print(f"[CYCLE LOAD] File not found: {path}")
+        return None
+
+    try:
+        with open(path, "r") as f:
+            data = json.load(f)
+
+        # ----- Load Steps -----
+        steps_json = data.get("steps", [])
+        steps = []
+
+        for entry in steps_json:
+            steps.append(
+                CycleStep(
+                    name=entry.get("name", ""),
+                    target_voltage=float(entry.get("target_voltage", 0.0)),
+                    ramp_rate=float(entry.get("ramp_rate", 0.0)),
+                    duration_s=float(entry.get("duration_s", 0.0)),
+                )
+            )
+
+        # Pad to 4 steps if needed
+        while len(steps) < 4:
+            steps.append(CycleStep())
+
+        # ----- Load Colors -----
+        colors = data.get("colors", ['green', 'blue', 'orange', 'red'])
+
+        # Ensure colors is a flat list, not nested
+        if isinstance(colors, list) and len(colors) == 1 and isinstance(colors[0], list):
+            colors = colors[0]
+
+        return CycleProgram(steps=steps, colors=colors)
+
+    except Exception as e:
+        print("[CYCLE LOAD ERROR]", e)
+        return None
+
+def save_cycle_program(path: str, program: CycleProgram):
+    try:
+        data = {
+            "steps": [
+                {
+                    "name": step.name,
+                    "target_voltage": step.target_voltage,
+                    "ramp_rate": step.ramp_rate,
+                    "duration_s": step.duration_s,
+                }
+                for step in program.steps
+            ],
+            "colors": program.colors
+        }
+
+        with open(path, "w") as f:
+            json.dump(data, f, indent=4)
+
+        print(f"[CYCLE SAVE] Saved to {path}")
+
+    except Exception as e:
+        print("[CYCLE SAVE ERROR]", e)

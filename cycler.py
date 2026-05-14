@@ -19,24 +19,43 @@ STATE_NEXT_CYCLE=  3
 STATE_HALT = 4
 
 class Cycler:
-    def __init__(self,  cycle: "CycleProgram", control: "ControlManager"):
+    def __init__(self, cycle: "CycleProgram", control: "ControlManager", state: "StateVars"):
         self.cycle = cycle
         self.control = control
-        self.state = StateVars()
+        self.state = state # <-- shared, not private
         self.Dwell_Time = 0
-        self.Ramp_Rate =0.25
+        self.Ramp_Rate = 0.25
         self.NumCycles = 0
-        self.MaxCycles = 100 # TODO make a function to write to this
+        self.MaxCycles = 100
         self.sub_cycle = 0
         self.ElapsedT = 0.0
         self.IsRunning = False
 
     def cycle_start(self):
-#        self.state = StateVars()
         #self.NumCycles = self.state.NumCycles
+        # debug = True
+        debug = False
+        if debug:
+            print("\n===== DEBUG: cycle_start() =====")
+
+            print("Cycler ID:", id(self))
+            print("CycleProgram ID:", id(self.cycle))
+            print("StateVars:", vars(self.state))
+            print("Steps inside Cycler:")
+            for i, s in enumerate(self.cycle.steps):
+                print(f"  Step {i}: name={s.name},"
+                      f" V={s.target_voltage},"
+                      f" ramp={s.ramp_rate}, "
+                      f"dwell={s.duration_s}")
+
+            # Show what Cycler is actually using
+            print("Values Cycler is ABOUT TO USE:")
+            print("  Vtarg =", self.cycle.steps[0].target_voltage)
+            print("  ramp  =", self.cycle.steps[0].ramp_rate)
+            print("  dwell =", self.cycle.steps[0].duration_s)
+
         self.sub_cycle = 0
         #step = self.cycle.steps[0]
-
 
         step = self.cycle.steps[0]
         print("CYCLE:", 0, step.name, step.target_voltage, step.ramp_rate, step.duration_s)
@@ -45,16 +64,17 @@ class Cycler:
         self.state.Start_Ramp_Rate = self.cycle.steps[0].ramp_rate
         self.state.Start_Dwell_Time = self.cycle.steps[0].duration_s
 
-        #Vtarg = self.cycle.steps[0].target_voltage
-        Vtarg = self.state.Start_Voltage
+        Vtarg = self.cycle.steps[0].target_voltage
+        #Vtarg = self.state.Start_Voltage
         print(f"Setting target at cycle start to {Vtarg}")
-        ramp_rate = self.state.Start_Ramp_Rate
+        ramp_rate = self.cycle.steps[0].ramp_rate
         self.control.start_ramp(Vtarg, ramp_rate)  # write to VTEC driver
-        self.ElapsedT = self.state.Start_Dwell_Time
         self.state.Time_Start = time.time()  # s/b a float
+        self.ElapsedT = 0
         self.state.State_num = STATE_RAMP
         self.IsRunning = True
         print(f"Start: Cycles:{self.NumCycles}")
+        #print("START cycler id:", id(self))
 
     def cycle_halt(self):
         print(f"User Halted at:{self.NumCycles} Cycle")
@@ -66,7 +86,7 @@ class Cycler:
         return trem
 
     def get_cycles(self) -> int:
-        print("Get Cycles", self.NumCycles)
+        #print("Get Cycles", self.NumCycles)
         return self.NumCycles
 
     def get_subcycle_name(self):
@@ -86,7 +106,7 @@ class Cycler:
         if self.state.State_num == STATE_RAMP:
             if not self.control.ramp_active : # means ramp voltage has been hit
                 if self.ElapsedT >= self.state.Target_Dwell_Time:
-                    print("Cycler: RAMP --> NEXT")
+                    #print("Cycler: RAMP --> NEXT")
                     self.state.State_num = STATE_NEXT_CYCLE
                     self.state.Time_Start = time.time()  # s/b a float
             return
@@ -98,13 +118,13 @@ class Cycler:
                 self.sub_cycle = 0
                 self.NumCycles += 1
                 self.state.NumCycles = self.NumCycles
-                print(f"Cycles:{self.NumCycles}")
+                #print(f"Cycles:{self.NumCycles}")
                 if self.NumCycles == self.MaxCycles:
                     self.state.State_num = STATE_HALT
                     return
             #else...
             cycle_inx = self.sub_cycle
-            print(f"Cycle: Next sub cycle:{cycle_inx}")
+           # print(f"Cycle: Next sub cycle:{cycle_inx}")
             # go to start of next cycle
             self.state.State_num = STATE_RAMP
             try:

@@ -40,10 +40,13 @@ class CycleStep:
 
 @dataclass
 class CycleProgram:
-    cycle_colors = ['green', 'blue', 'orange', 'red']
     steps: List[CycleStep] = field(default_factory=lambda: [
         CycleStep("Start", START_V,  START_RAMP, START_DWELL),
         CycleStep("Top",   TOP_V,    TOP_RAMP, TOP_DWELL),
         CycleStep("Bottom",BOTTOM_V, BOTTOM_RAMP, BOTTOM_DWELL),
         CycleStep("End",   END_V,  END_RAMP, END_DWELL),
     ])
+    colors: List[str] = field(default_factory=lambda: [
+        'green', 'blue', 'orange', 'red'
+    ])
+
