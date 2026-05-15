@@ -16,10 +16,10 @@ POLL_MS = 1000  # mSecs
 INTERMSG_DELAY = 0.2 # secs
 THREADED_ENABLED = False
 
-REVISION = "REV(1.2.1)"
+REVISION = "REV(1.2.5)"
 #1.1.1 improved poll worker to handle errors
 #1.2.0 added JSON load of cycles
-#1.2.1 not threaded
+#1.2.4 not threaded
 
 class ItecApp(tk.Tk):
     def __init__(self, control: ControlManager):
@@ -114,6 +114,7 @@ class ItecApp(tk.Tk):
         self.state_name_var =  tk.StringVar(value="Not Running")
         self.cyclenum_var =  tk.StringVar(value="Cycle:0")
         self.cycle_is_running = False
+        self.subcycle = -1
 
         # Create lists to hold the StringVars for each cycle step
         self.step_name_vars = []
@@ -572,10 +573,23 @@ class ItecApp(tk.Tk):
                     ))
 
     def _poll(self):
+        if not THREADED_ENABLED:
+            driver = self.control.drivers[self.active_itec]
 
-        gen = self.poll_gen
+            # Safe defaults
+            v = i = p = vs = float('nan')
 
-        if  THREADED_ENABLED:
+            try:
+                v = driver.read_voltage()
+                i = driver.read_current()
+                p = v * i
+                vs = self.control.get_last_Vset()
+            except Exception as e:
+                print("Poll error:", e)
+
+            self._update_gui_from_poll(v, i, p, vs)
+        else: # IS THREADED_ENABLE
+            gen = self.poll_gen
             # ---------------------------------------------------------
             # BACKLOG DETECTION + CLEARING
             # ---------------------------------------------------------
@@ -596,8 +610,6 @@ class ItecApp(tk.Tk):
                     args=(gen,),
                     daemon=True
                 ).start()
-        else:
-            self._poll_worker(0)
         # ---------------------------------------------------------
         # MAIN THREAD TASKS (GUI-SAFE)
         # ---------------------------------------------------------
@@ -605,7 +617,6 @@ class ItecApp(tk.Tk):
         self._update_cycle_status()
         self.control.ramp_tick()
         self.cycler.cycle_handler()
-
         # ---------------------------------------------------------
         # SCHEDULE NEXT POLL
         # ---------------------------------------------------------
@@ -621,14 +632,17 @@ class ItecApp(tk.Tk):
         if self.cycle_is_running:
             trem = self.cycler.get_time_remaining()
             self.time_remaining_var.set(time.strftime("TRem: %H:%M:%S", time.gmtime(trem)))
-            cycle_num = self.cycler.get_cycles()
-            self.cyclenum_var.set(f"Cycles:{cycle_num}")
-            cycle_name = self.cycler.get_subcycle_name()
             this_subcycle = self.cycler.get_subcycle_number()
-
-            self.state_name_var.set(cycle_name)
-            color = self.cycle_program.colors[this_subcycle]
-            self.state_name_label.config(background =color)
+            if self.subcycle != this_subcycle:
+                self.subcycle = this_subcycle
+                cycle_num = self.cycler.get_cycles()
+                self.cyclenum_var.set(f"Cycles:{cycle_num}.{this_subcycle}")
+                cycle_name = self.cycler.get_subcycle_name()
+                self.state_name_var.set(cycle_name)
+                color = self.cycle_program.colors[this_subcycle]
+                self.state_name_label.config(background =color)
+                Vtarg = self.cycle_program.steps[this_subcycle].target_voltage
+                self.message_var.set(f"ACTIVE: {self.cyclenum_var.get()}, Target: {Vtarg} V")
         else: # cycle isnt running
             self.message_var.set("Cycle Stopped")
 
@@ -797,6 +811,7 @@ class ItecApp(tk.Tk):
     def on_run_cycle(self):
         print("on_run_cycle")
         self.cycle_is_running = True
+        self.subcycle = -1
         self.fetch_cycle_data()
         print("BEFORE RUN:", [(s.name, s.target_voltage) for s in self.cycle_program.steps])
         self.cycler.cycle_start()
@@ -804,6 +819,7 @@ class ItecApp(tk.Tk):
 
     def on_stop_cycle(self):
         print("on_stop_cycle")
+        self.subcycle = -1
         self.cycle_is_running = False
         self.state_name_var.set("Stopped")
         self.state_name_label.config(foreground="red", background="white")

@@ -76,6 +76,24 @@ class ItecDriver:
         print(f"[ITEC {self.name}] Disconnected")
 
     def _ensure_connected(self):
+        if self.connected and self.sock:
+            return True
+
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.settimeout(0.3)  # short timeout for GUI safety
+            sock.connect((self.host, self.port))
+            self.sock = sock
+            self.connected = True
+            return True
+
+        except Exception as e:
+            print(f"[ITEC {self.name}] Connect failed:", e)
+            self.sock = None
+            self.connected = False
+            return False  # 🔥 DO NOT RAISE
+
+    def old_ensure_connected(self):
         """Ensure we have a live socket; try to reconnect if needed."""
         if not self.connected or self.sock is None:
             self.connect()
@@ -118,6 +136,47 @@ class ItecDriver:
         return line.decode().strip()
 
     def _query(self, cmd: str) -> str:
+        with self.lock:
+
+            # Try to connect (non-blocking)
+            if not self._ensure_connected():
+                return "nan"
+
+            try:
+                self.sock.sendall((cmd + "\n").encode())
+                return self._recv_line()
+
+            except Exception as e:
+                print(f"[ITEC {self.name}] Query failed:", e)
+
+                # Drop socket
+                try:
+                    self.sock.close()
+                except:
+                    pass
+                self.sock = None
+                self.connected = False
+
+                # Retry once
+                time.sleep(TCP_RETRY_DELAY)
+
+                if not self._ensure_connected():
+                    return "nan"
+
+                try:
+                    self.sock.sendall((cmd + "\n").encode())
+                    return self._recv_line()
+
+                except Exception as e2:
+                    print(f"[ITEC {self.name}] Query retry failed:", e2)
+                    try:
+                        self.sock.close()
+                    except:
+                        pass
+                    self.sock = None
+                    self.connected = False
+                    return "nan"
+    def _oldquery(self, cmd: str) -> str:
         """
         Send a SCPI command and return a single-line response.
         Thread-safe and auto-reconnecting.
