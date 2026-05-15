@@ -128,6 +128,7 @@ class ControlManager:
 
     def connect(self) -> None:
         self.driver.connect()
+        self.driver.clear_status()
 
     def disconnect(self) -> None:
         self.driver.disconnect()

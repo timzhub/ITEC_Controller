@@ -4,7 +4,7 @@ import time
 import random
 from dataclasses import dataclass
 
-TCP_TIMEOUT = 0.5      # seconds – adjust as needed
+TCP_TIMEOUT = 0.3     # seconds – adjust as needed
 TCP_RETRY_DELAY = 0.5  # seconds – delay before reconnect
 
 
@@ -54,7 +54,6 @@ class ItecDriver:
             # Already connected
             if self.connected and self.sock is not None:
                 return True
-
             try:
                 self.sock = self._open_socket()
                 self.connected = True
@@ -67,16 +66,14 @@ class ItecDriver:
                 return False
 
     def disconnect(self):
-        """Close the persistent socket."""
-        with self.lock:
-            if self.sock is not None:
-                try:
-                    self.sock.close()
-                except Exception:
-                    pass
+        try:
+            if self.sock:
+                self.sock.close()
+        finally:
             self.sock = None
             self.connected = False
-            print(f"[ITEC {self.name}] Disconnected")
+
+        print(f"[ITEC {self.name}] Disconnected")
 
     def _ensure_connected(self):
         """Ensure we have a live socket; try to reconnect if needed."""
@@ -86,7 +83,6 @@ class ItecDriver:
             raise RuntimeError(f"[ITEC {self.name}] Not connected")
 
     # ---------- SCPI send/query helpers ----------
-
     def _send(self, cmd: str):
         """Send a SCPI command without expecting a reply."""
         with self.lock:
@@ -131,6 +127,7 @@ class ItecDriver:
             try:
                 data = (cmd + "\n").encode()
                 self.sock.sendall(data)
+ #               self.sock.sendall(b"*OPC?\n") # wait for compete
                 resp = self._recv_line()
                 return resp
             except Exception as e:
@@ -150,6 +147,7 @@ class ItecDriver:
                     self._ensure_connected()
                     data = (cmd + "\n").encode()
                     self.sock.sendall(data)
+#                    self.sock.sendall(b"*OPC?\n")  # wait for compete
                     resp = self._recv_line()
                     return resp
                 except Exception as e2:
@@ -166,6 +164,16 @@ class ItecDriver:
                     # *** KEY CHANGE: DO NOT RAISE ***
                     # Return a sentinel so read_*() can convert to float('nan')
                     return "nan"    # ---------- Convenience methods ----------
+
+    def wait_opc(self):
+        """Send *OPC? and wait for the instrument to report completion."""
+        self._send("*OPC?")
+        resp = self._recv_line()
+        return resp.strip() == "1"
+
+    def clear_status(self):
+        self._send("*CLS")
+        self.wait_opc()  # optional but recommended
 
     def read_Vset(self) -> float:
         if self.connected:
@@ -207,20 +215,24 @@ class ItecDriver:
     def set_voltage(self, value: float):
         if self.connected:
             self._send(f"VOLT {value}")
+            self.wait_opc()
             print(f"VOLT {value}")
 
     def set_current(self, value: float):
         if self.connected:
             self._send(f"CURR {value}")
+            self.wait_opc()
             print(f"CURR {value}")
 
     def go_remote(self):
         if self.connected:
             self._send("SYST:REM")
+            self.wait_opc()
 
     def go_local(self):
         if self.connected:
             self._send("SYST:LOC")
+            self.wait_opc()
 
     def toggle_output(self):
         if not self.connected:
@@ -228,10 +240,12 @@ class ItecDriver:
             return
         if self.output_enable:
             self._send("OUTP OFF")
+            self.wait_opc()
             self.output_enable = False
             print("OFF")
         else:
             self._send("OUTP ON")
+            self.wait_opc()
             self.output_enable = True
             print("ON")
 

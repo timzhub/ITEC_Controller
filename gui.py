@@ -14,11 +14,12 @@ from cycler import Cycler
 
 POLL_MS = 1000  # mSecs
 INTERMSG_DELAY = 0.2 # secs
+THREADED_ENABLED = False
 
-REVISION = "REV(1.2.0)"
+REVISION = "REV(1.2.1)"
 #1.1.1 improved poll worker to handle errors
 #1.2.0 added JSON load of cycles
-
+#1.2.1 not threaded
 
 class ItecApp(tk.Tk):
     def __init__(self, control: ControlManager):
@@ -414,9 +415,9 @@ class ItecApp(tk.Tk):
         msg = "Polling in progress" # never get here
         self.message_var.set(msg)
         print(msg)
-
-        self.poll_gen += 1 # kills previous threads
-        self.active_workers = 0
+        if THREADED_ENABLED:
+            self.poll_gen += 1 # kills previous threads
+            self.active_workers = 0
         self._poll()
 
     def update_settings(self):
@@ -487,6 +488,7 @@ class ItecApp(tk.Tk):
                 print("DEBUG: Nans active,Calling MY ON_CONNECT")
                 self.on_connect()
 
+
     def _poll_worker(self, gen):
         """
         Runs in a background thread.
@@ -505,21 +507,24 @@ class ItecApp(tk.Tk):
             v = i = p = vs = float('nan')
 
             # ---------- STALE CHECK BEFORE WORK ----------
-            if gen != self.poll_gen:
-                raise Exception("stale")
+            if THREADED_ENABLED:
+                if gen != self.poll_gen:
+                    raise Exception("stale")
 
             try:
                 # ---- VOLTAGE ----
                 v = driver.read_voltage()
-                if gen != self.poll_gen:
-                    raise Exception("stale")
+                if THREADED_ENABLED:
+                    if gen != self.poll_gen:
+                        raise Exception("stale")
 
                 time.sleep(INTERMSG_DELAY)
 
                 # ---- CURRENT ----
                 i = driver.read_current()
-                if gen != self.poll_gen:
-                    raise Exception("stale")
+                if THREADED_ENABLED:
+                    if gen != self.poll_gen:
+                        raise Exception("stale")
 
                 time.sleep(INTERMSG_DELAY)
 
@@ -541,13 +546,14 @@ class ItecApp(tk.Tk):
                     self.status_var.set("ERROR")
                 ))
                 # v, i, p, vs remain NaN
-
-            # ---------- FINAL STALE CHECK BEFORE GUI UPDATE ----------
-            if gen != self.poll_gen:
-                raise Exception("stale")
-
-            # ---------- GUI UPDATE ON MAIN THREAD ----------
+            if THREADED_ENABLED:
+                # ---------- FINAL STALE CHECK BEFORE GUI UPDATE ----------
+                if gen != self.poll_gen:
+                    raise Exception("stale")
+                # ---------- GUI UPDATE ON MAIN THREAD ----------
             self.after(0, lambda: self._update_gui_from_poll(v, i, p, vs))
+#            else:
+#               self._update_gui_from_poll(v, i, p, vs)
 
         except Exception as e:
             # Last-resort logging so a crash never silently kills the worker
@@ -555,39 +561,43 @@ class ItecApp(tk.Tk):
 
         finally:
             # ALWAYS runs: guarantees backlog recovery
-            self.active_workers -= 1
-            if self.active_workers > 1:
-                msg = f"[WORKER BACKLOG] end gen={gen}, active={self.active_workers}"
-                self.after(0, lambda: (
-                    self.message_label.config(foreground="yellow"),
-                    self.message_var.set(msg),
-                    print(msg)
-                ))
+            if THREADED_ENABLED:
+                self.active_workers -= 1
+                if self.active_workers > 1:
+                    msg = f"[WORKER BACKLOG] end gen={gen}, active={self.active_workers}"
+                    self.after(0, lambda: (
+                        self.message_label.config(foreground="yellow"),
+                        self.message_var.set(msg),
+                        print(msg)
+                    ))
 
     def _poll(self):
+
         gen = self.poll_gen
 
-        # ---------------------------------------------------------
-        # BACKLOG DETECTION + CLEARING
-        # ---------------------------------------------------------
-        if self.active_workers > 1:
-            # Show backlog warning
-            msg = f"Backlog pause: gen={gen}, active={self.active_workers}"
-            self.message_label.config(foreground="blue")
-            self.message_var.set(msg)
-            print(msg)
+        if  THREADED_ENABLED:
+            # ---------------------------------------------------------
+            # BACKLOG DETECTION + CLEARING
+            # ---------------------------------------------------------
+            if self.active_workers > 1:
+                # Show backlog warning
+                msg = f"Backlog pause: gen={gen}, active={self.active_workers}"
+                self.message_label.config(foreground="blue")
+                self.message_var.set(msg)
+                print(msg)
+            else:
+                # Backlog cleared — reset GUI state
+                self.message_label.config(foreground="black")
+                self.message_var.set("")
+
+                # Always spawn a new worker when backlog is clear
+                threading.Thread(
+                    target=self._poll_worker,
+                    args=(gen,),
+                    daemon=True
+                ).start()
         else:
-            # Backlog cleared — reset GUI state
-            self.message_label.config(foreground="black")
-            self.message_var.set("")
-
-            # Always spawn a new worker when backlog is clear
-            threading.Thread(
-                target=self._poll_worker,
-                args=(gen,),
-                daemon=True
-            ).start()
-
+            self._poll_worker(0)
         # ---------------------------------------------------------
         # MAIN THREAD TASKS (GUI-SAFE)
         # ---------------------------------------------------------
@@ -656,10 +666,11 @@ class ItecApp(tk.Tk):
     def on_disconnect(self):
         # Cancel all pending poll workers
         self.poll_gen += 1
-        # didnt help self.poll_gen =0; self.active_workers = 0
+        self.active_workers = 0
 
         label = self.active_itec
         if not label:
+            print("NOTHING TO DISCONNECT ERROR")
             return
         driver = self.control.drivers[label]
         try:
