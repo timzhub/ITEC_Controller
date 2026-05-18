@@ -54,6 +54,7 @@ class ItecApp(tk.Tk):
         self.external_enabled = tk.BooleanVar(value=False)
         self.external_watcher = None
         self.sock = None
+        self.server_socket = None
 
         self._build_vars()
         self._build_widgets()
@@ -124,6 +125,8 @@ class ItecApp(tk.Tk):
         self.step_ramp_vars = []
         self.step_duration_vars = []
         self.port_var = tk.IntVar(value=5001)
+        self.server_port = 5001
+
 
 
     # --- Layout ---
@@ -561,28 +564,58 @@ class ItecApp(tk.Tk):
     def stop_ramp(self):
         self.control.ramp_active = False
 
+    def start_server(self, port):
+        print("DEBUG: starting server on port", port)
+
+        self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.server_socket.bind(("0.0.0.0", port))
+        self.server_socket.listen(5)
+
+        threading.Thread(
+            target=self._server_thread,
+            daemon=True
+        ).start()
+
+    def _server_thread(self):
+        self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.server_socket.bind(("0.0.0.0", self.server_port))
+        self.server_socket.listen(5)
+
+        print(f"[SERVER] Listening on port {self.server_port}")
+
+        while True:
+            conn, addr = self.server_socket.accept()
+            print(f"[SERVER] Client connected: {addr}")
+
+            threading.Thread(
+                target=self._client_handler,
+                args=(conn,),
+                daemon=True
+            ).start()
+
     def on_connect_port(self, port):
         """
-        Connect to the selected port (5001 or 5002).
-        Called by the main on_connect() handler after reading the radio button.
+        Start the server listener on the selected port (5001 or 5002).
+        This does NOT connect to anything — it opens a listening socket.
         """
-
         try:
-            # Create socket
-            self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self.sock.settimeout(2.0)
+            print("DEBUG: starting server listener on port", port)
 
-            # Attempt connection
-            self.sock.connect(("127.0.0.1", port))
+            self.server_port = port
 
-            # Update GUI
-            print("Connected to port:",port)
+            # Start background server thread
+            threading.Thread(
+                target=self._server_thread,
+                daemon=True
+            ).start()
 
+            print("Server listener started on port", port)
             return True
 
         except Exception as e:
-            print("Connection failed:",e)
-            self.sock = None
+            print("Server start failed:", e)
             return False
 
     # -------- Event handlers -------
