@@ -11,16 +11,18 @@ import files
 from control import ControlManager
 from data_classes import StateVars, CycleProgram, CycleStep
 from cycler import Cycler
+import socket
 
 POLL_MS = 1000  # mSecs
 INTERMSG_DELAY = 0.2 # secs
 THREADED_ENABLED = False
 
-REVISION = "REV(1.2.6)"
+REVISION = "REV(1.2.7)"
 #1.1.1 improved poll worker to handle errors
 #1.2.0 added JSON load of cycles
 #1.2.4 not threaded
 #1.2.6 crash recovery fix on _query failure
+#1.2.7 added server-port interface
 
 class ItecApp(tk.Tk):
     def __init__(self, control: ControlManager):
@@ -51,7 +53,7 @@ class ItecApp(tk.Tk):
         # -------------------------------
         self.external_enabled = tk.BooleanVar(value=False)
         self.external_watcher = None
-
+        self.sock = None
 
         self._build_vars()
         self._build_widgets()
@@ -121,6 +123,9 @@ class ItecApp(tk.Tk):
         self.step_voltage_vars = []
         self.step_ramp_vars = []
         self.step_duration_vars = []
+        self.port_var = tk.IntVar(value=5001)
+
+
     # --- Layout ---
 
     def _build_widgets(self):
@@ -133,7 +138,6 @@ class ItecApp(tk.Tk):
         row = 0 ; col = 0 # within this section
         # -------------------------------------------------------------------------------------------
 
-        ttk.Label(section, text="ITEC:").grid(row=row, column=col, sticky="e", **pad)
         self.itec_dropdown = ttk.Combobox(
             section,
             textvariable=self.itec_var,
@@ -141,9 +145,37 @@ class ItecApp(tk.Tk):
             width=12,
             state="readonly",
         )
-        col = col + 1
         self.itec_dropdown.grid(row=row, column=col, columnspan=1, sticky="w", **pad)
         self.itec_dropdown.bind("<<ComboboxSelected>>", self.on_itec_changed)
+        """
+        col +=1
+        self.port_box = ttk.Combobox(
+            section,
+            textvariable=self.port_var,
+            values=["Port A", "Port B"],
+            state="readonly",
+            width=7
+        )
+        
+        self.port_box.grid(row=row, column=col, padx=5)
+        """
+        col+=1
+        # Port A (5001)
+        ttk.Radiobutton(
+            section,
+            text="Port A",
+            variable=self.port_var,
+            value=5001
+        ).grid(row=row, column=col, padx=5)
+
+        col+=1
+        # Port B (5002)
+        ttk.Radiobutton(
+            section,
+            text="Port B",
+            variable=self.port_var,
+            value=5002
+        ).grid(row=row, column=col, padx=5)
 
         # Elapsed time
         col += 1
@@ -478,124 +510,18 @@ class ItecApp(tk.Tk):
                 print("DEBUG: Nans active.. issuing reconnection")
                 self.on_connect()
 
-
-    def _poll_worker(self, gen):
-        """
-        Runs in a background thread.
-        Bulletproof version:
-          - never returns early
-          - always decrements active_workers
-          - stale workers never update GUI
-          - read errors become NaNs + ERROR status
-        """
-        self.active_workers += 1
-
-        try:
-            driver = self.control.drivers[self.active_itec]
-
-            # Default to NaNs so any failure is safe
-            v = i = p = vs = float('nan')
-
-            # ---------- STALE CHECK BEFORE WORK ----------
-            if THREADED_ENABLED:
-                if gen != self.poll_gen:
-                    raise Exception("stale")
-
-            try:
-                # ---- VOLTAGE ----
-                v = driver.read_voltage()
-                if THREADED_ENABLED:
-                    if gen != self.poll_gen:
-                        raise Exception("stale")
-
-                time.sleep(INTERMSG_DELAY)
-
-                # ---- CURRENT ----
-                i = driver.read_current()
-                if THREADED_ENABLED:
-                    if gen != self.poll_gen:
-                        raise Exception("stale")
-
-                time.sleep(INTERMSG_DELAY)
-
-                # ---- POWER (local calc) ----
-                p = v * i
-
-                # ---- VSET (cached, no LAN) ----
-                vs = self.control.get_last_Vset()
-
-            except Exception as e:
-                # If this is a stale worker, re-raise so finally runs and we don't touch GUI
-                if "stale" in str(e):
-                    raise
-
-                # Soft fail for read/comms errors: keep worker + poll loop alive
-                self.after(0, lambda: (
-                    self.message_label.config(foreground="red"),
-                    self.message_var.set("Polling ERROR")
-                ))
-                # v, i, p, vs remain NaN
-            if THREADED_ENABLED:
-                # ---------- FINAL STALE CHECK BEFORE GUI UPDATE ----------
-                if gen != self.poll_gen:
-                    raise Exception("stale")
-                # ---------- GUI UPDATE ON MAIN THREAD ----------
-            self.after(0, lambda: self._update_gui_from_poll(v, i, p, vs))
-#            else:
-#               self._update_gui_from_poll(v, i, p, vs)
-
-        except Exception as e:
-            # Last-resort logging so a crash never silently kills the worker
-            print(f"_poll_worker crashed: gen={gen}", e)
-
-        finally:
-            # ALWAYS runs: guarantees backlog recovery
-            if THREADED_ENABLED:
-                self.active_workers -= 1
-                if self.active_workers > 1:
-                    msg = f"[WORKER BACKLOG] end gen={gen}, active={self.active_workers}"
-                    self.after(0, lambda: (
-                        self.message_label.config(foreground="yellow"),
-                        self.message_var.set(msg),
-                        print(msg)
-                    ))
-
     def _poll(self):
-        if not THREADED_ENABLED:
-            driver = self.control.drivers[self.active_itec]
-            # Safe defaults
-            v = i = p = vs = float('nan')
-            try:
-                v = driver.read_voltage()
-                i = driver.read_current()
-                p = v * i
-                vs = self.control.get_last_Vset()
-            except Exception as e:
-                print("Poll error:", e)
-            self._update_gui_from_poll(v, i, p, vs)
-
-        else: # IS THREADED_ENABLE
-            gen = self.poll_gen
-            # ---------------------------------------------------------
-            # BACKLOG DETECTION + CLEARING
-            # ---------------------------------------------------------
-            if self.active_workers > 1:
-                # Show backlog warning
-                msg = f"Backlog pause: gen={gen}, active={self.active_workers}"
-                self.message_label.config(foreground="blue")
-                self.message_var.set(msg)
-                print(msg)
-            else:
-                # Backlog cleared — reset GUI state
-                self.message_label.config(foreground="black")
-                self.message_var.set("")
-
-                # Always spawn a new worker when backlog is clear
-                threading.Thread(
-                    target=self._poll_worker,
-                    args=(gen,),
-                    daemon=True
-                ).start()
+        driver = self.control.drivers[self.active_itec]
+        # Safe defaults
+        v = i = p = vs = float('nan')
+        try:
+            v = driver.read_voltage()
+            i = driver.read_current()
+            p = v * i
+            vs = self.control.get_last_Vset()
+        except Exception as e:
+            print("Poll error:", e)
+        self._update_gui_from_poll(v, i, p, vs)
         # ---------------------------------------------------------
         # MAIN THREAD TASKS (GUI-SAFE)
         # ---------------------------------------------------------
@@ -608,7 +534,6 @@ class ItecApp(tk.Tk):
         # SCHEDULE NEXT POLL
         # ---------------------------------------------------------
         self.after(POLL_MS, self._poll)
-
 
     def _update_clock(self):
 #        self.time_var.set(time.strftime("%H:%M:%S"))
@@ -636,8 +561,34 @@ class ItecApp(tk.Tk):
     def stop_ramp(self):
         self.control.ramp_active = False
 
+    def on_connect_port(self, port):
+        """
+        Connect to the selected port (5001 or 5002).
+        Called by the main on_connect() handler after reading the radio button.
+        """
+
+        try:
+            # Create socket
+            self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.sock.settimeout(2.0)
+
+            # Attempt connection
+            self.sock.connect(("127.0.0.1", port))
+
+            # Update GUI
+            print("Connected to port:",port)
+
+            return True
+
+        except Exception as e:
+            print("Connection failed:",e)
+            self.sock = None
+            return False
+
     # -------- Event handlers -------
     def on_connect(self):
+        port = self.port_var.get()
+        self.on_connect_port(port)
         label = self.active_itec
         if not label:
             msg = "No ITEC selected"
