@@ -16,10 +16,11 @@ POLL_MS = 1000  # mSecs
 INTERMSG_DELAY = 0.2 # secs
 THREADED_ENABLED = False
 
-REVISION = "REV(1.2.5)"
+REVISION = "REV(1.2.6)"
 #1.1.1 improved poll worker to handle errors
 #1.2.0 added JSON load of cycles
 #1.2.4 not threaded
+#1.2.6 crash recovery fix on _query failure
 
 class ItecApp(tk.Tk):
     def __init__(self, control: ControlManager):
@@ -104,7 +105,6 @@ class ItecApp(tk.Tk):
         self.iset_neg_var = tk.StringVar()
 
         # Connection status  and time
-        self.status_var = tk.StringVar(value="Status: Idle")
         self.time_var = tk.StringVar(value="--:--:--")
         self.conn_state_var = tk.StringVar(value="Disconnected")
         self.poll_gen = 0
@@ -138,23 +138,12 @@ class ItecApp(tk.Tk):
             section,
             textvariable=self.itec_var,
             values=["Select ITEC…"] + list(self.control.itec_map.keys()),
-            width=18,
+            width=12,
             state="readonly",
         )
         col = col + 1
         self.itec_dropdown.grid(row=row, column=col, columnspan=1, sticky="w", **pad)
         self.itec_dropdown.bind("<<ComboboxSelected>>", self.on_itec_changed)
-
-        # Status indicator
-        col = col + 1
-        self.status_label = tk.Label(
-            section,
-            textvariable=self.status_var,
-            bg="lightgray",
-            fg="black",
-            font=("TkDefaultFont", 10, "bold"),
-        )
-        self.status_label.grid(row=row, column=col, sticky="ew", padx=5, pady=5)
 
         # Elapsed time
         col += 1
@@ -171,9 +160,9 @@ class ItecApp(tk.Tk):
         self.connect_label = ttk.Label(
             section,
             textvariable=self.conn_state_var,
-            background="White",
+            #background="White",
             foreground="black",
-            width=10,
+            width=13,
             relief="groove"
         )
         self.connect_label.grid(row=row, column=col, padx=5, pady=5)
@@ -324,12 +313,12 @@ class ItecApp(tk.Tk):
         col += 1
         ttk.Label(section,
                   textvariable=self.cyclenum_var,
-                  font=("Arial", 10)
+                  font=("Arial", 12)
                   ).grid(pady=5, row=row, column=col)
 
         # Elapsed time
         col += 1
-        et_label = ttk.Label(section, textvariable=self.time_remaining_var, font=("Arial", 10))
+        et_label = ttk.Label(section, textvariable=self.time_remaining_var, font=("Arial", 14,"bold"))
         et_label.grid(pady=5, row=row, column=col, columnspan=2)
 
         #--------------- CYCLE CONTROLS ------------------------------------
@@ -486,7 +475,7 @@ class ItecApp(tk.Tk):
             if any(math.isnan(x) for x in (v, i, p)):
                 self.message_var.set("DEBUG: Nans active, on_connect invoked")
                 self.message_label.config(foreground="red")
-                print("DEBUG: Nans active,Calling MY ON_CONNECT")
+                print("DEBUG: Nans active.. issuing reconnection")
                 self.on_connect()
 
 
@@ -543,8 +532,7 @@ class ItecApp(tk.Tk):
                 # Soft fail for read/comms errors: keep worker + poll loop alive
                 self.after(0, lambda: (
                     self.message_label.config(foreground="red"),
-                    self.message_var.set("Polling ERROR"),
-                    self.status_var.set("ERROR")
+                    self.message_var.set("Polling ERROR")
                 ))
                 # v, i, p, vs remain NaN
             if THREADED_ENABLED:
@@ -575,10 +563,8 @@ class ItecApp(tk.Tk):
     def _poll(self):
         if not THREADED_ENABLED:
             driver = self.control.drivers[self.active_itec]
-
             # Safe defaults
             v = i = p = vs = float('nan')
-
             try:
                 v = driver.read_voltage()
                 i = driver.read_current()
@@ -586,8 +572,8 @@ class ItecApp(tk.Tk):
                 vs = self.control.get_last_Vset()
             except Exception as e:
                 print("Poll error:", e)
-
             self._update_gui_from_poll(v, i, p, vs)
+
         else: # IS THREADED_ENABLE
             gen = self.poll_gen
             # ---------------------------------------------------------
@@ -614,9 +600,10 @@ class ItecApp(tk.Tk):
         # MAIN THREAD TASKS (GUI-SAFE)
         # ---------------------------------------------------------
         self._update_clock()
-        self._update_cycle_status()
         self.control.ramp_tick()
-        self.cycler.cycle_handler()
+        if self.cycle_is_running:
+            self._update_cycle_status()
+            self.cycler.cycle_handler()
         # ---------------------------------------------------------
         # SCHEDULE NEXT POLL
         # ---------------------------------------------------------
@@ -629,22 +616,22 @@ class ItecApp(tk.Tk):
         self.time_var.set(time.strftime("%H:%M:%S", time.gmtime(self.elapsed_secs)))
 
     def _update_cycle_status(self):
-        if self.cycle_is_running:
-            trem = self.cycler.get_time_remaining()
-            self.time_remaining_var.set(time.strftime("TRem: %H:%M:%S", time.gmtime(trem)))
-            this_subcycle = self.cycler.get_subcycle_number()
-            if self.subcycle != this_subcycle:
-                self.subcycle = this_subcycle
-                cycle_num = self.cycler.get_cycles()
-                self.cyclenum_var.set(f"Cycles:{cycle_num}.{this_subcycle}")
-                cycle_name = self.cycler.get_subcycle_name()
-                self.state_name_var.set(cycle_name)
-                color = self.cycle_program.colors[this_subcycle]
-                self.state_name_label.config(background =color)
-                Vtarg = self.cycle_program.steps[this_subcycle].target_voltage
-                self.message_var.set(f"ACTIVE: {self.cyclenum_var.get()}, Target: {Vtarg} V")
-        else: # cycle isnt running
-            self.message_var.set("Cycle Stopped")
+        if not self.cycle_is_running:
+            print("DEBUG: _update_cycle_status but cycle isn't running")
+            return
+        trem = self.cycler.get_time_remaining()
+        self.time_remaining_var.set(time.strftime("%H:%M:%S", time.gmtime(trem)))
+        this_subcycle = self.cycler.get_subcycle_number()
+        if self.subcycle != this_subcycle:
+            self.subcycle = this_subcycle
+            cycle_num = self.cycler.get_cycles()
+            self.cyclenum_var.set(f"Cycles:{cycle_num}.{this_subcycle}")
+            cycle_name = self.cycler.get_subcycle_name()
+            self.state_name_var.set(cycle_name)
+            color = self.cycle_program.colors[this_subcycle]
+            self.state_name_label.config(background =color)
+            Vtarg = self.cycle_program.steps[this_subcycle].target_voltage
+            self.message_var.set(f"ACTIVE: {self.cyclenum_var.get()}, Target: {Vtarg} V")
 
     def stop_ramp(self):
         self.control.ramp_active = False
@@ -663,7 +650,6 @@ class ItecApp(tk.Tk):
             ok = self.control.connect_to_itec(label)
             if not ok:
                 raise RuntimeError("Connect failed")
-
             self.conn_state_var.set("Connected")
             self.connect_label.configure(foreground="green")
 
@@ -679,6 +665,8 @@ class ItecApp(tk.Tk):
 
     def on_disconnect(self):
         # Cancel all pending poll workers
+        #ensure cycler has stopped
+        self.on_stop_cycle()
         self.poll_gen += 1
         self.active_workers = 0
 
