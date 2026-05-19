@@ -17,12 +17,13 @@ POLL_MS = 1000  # mSecs
 INTERMSG_DELAY = 0.2 # secs
 THREADED_ENABLED = False
 
-REVISION = "REV(1.2.7)"
+REVISION = "REV(1.2.9)"
 #1.1.1 improved poll worker to handle errors
 #1.2.0 added JSON load of cycles
 #1.2.4 not threaded
 #1.2.6 crash recovery fix on _query failure
-#1.2.7 added server-port interface
+#1.2.8 added server-port interface w/external enable
+#1.2.9 cycle stopper and messages updated
 
 class ItecApp(tk.Tk):
     def __init__(self, control: ControlManager):
@@ -32,7 +33,7 @@ class ItecApp(tk.Tk):
 #        self.geometry("450x550")
         self.control = control
         self.state_vars = StateVars()
-        self.cycler = Cycler(self.cycle_program, self.control, self.state_vars)
+        self.cycler = Cycler(self.cycle_program, self.control)
 
         self.control.gui = self   # allow control to disable external control
         self.protocol("WM_DELETE_WINDOW", self.on_exit)
@@ -121,6 +122,7 @@ class ItecApp(tk.Tk):
 
         # Create lists to hold the StringVars for each cycle step
         self.step_name_vars = []
+        self.name_labels = []
         self.step_voltage_vars = []
         self.step_ramp_vars = []
         self.step_duration_vars = []
@@ -150,18 +152,7 @@ class ItecApp(tk.Tk):
         )
         self.itec_dropdown.grid(row=row, column=col, columnspan=1, sticky="w", **pad)
         self.itec_dropdown.bind("<<ComboboxSelected>>", self.on_itec_changed)
-        """
-        col +=1
-        self.port_box = ttk.Combobox(
-            section,
-            textvariable=self.port_var,
-            values=["Port A", "Port B"],
-            state="readonly",
-            width=7
-        )
-        
-        self.port_box.grid(row=row, column=col, padx=5)
-        """
+
         col+=1
         # Port A (5001)
         ttk.Radiobutton(
@@ -179,35 +170,48 @@ class ItecApp(tk.Tk):
             variable=self.port_var,
             value=5002
         ).grid(row=row, column=col, padx=5)
+        # -----------------------------------------------------
+        # External JSON Control Toggle
+        # -----------------------------------------------------
+        col +=1
+        ttk.Checkbutton(
+            section,
+            text="Enable External Control",
+            variable=self.external_enabled,
+            command=self.on_toggle_external_control,
+        ).grid(row=row, column=col, columnspan=3, sticky="w", padx=5, pady=5)
 
-        # Elapsed time
-        col += 1
-        ttk.Label(section, textvariable=self.time_var, font=("Arial", 14)).grid(row=row, column=col)
 
         # Connection status and control
         row +=1 ; col = 0
-        ttk.Button(section, text="Connect", command=self.on_connect).grid(row=row, column=col, sticky="we", **pad)
+        tk.Button(section, text="Connect", command=self.on_connect).grid(row=row, column=col, sticky="we", **pad)
 
         col +=1
-        ttk.Button(section, text="Disconnect", command=self.on_disconnect).grid(row=row, column=col, sticky="we", **pad)
+        tk.Button(section, text="Disconnect", command=self.on_disconnect).grid(row=row, column=col, sticky="we", **pad)
 
         col +=1
-        self.connect_label = ttk.Label(
+        self.connect_label = tk.Label(
             section,
             textvariable=self.conn_state_var,
             #background="White",
-            foreground="black",
+            foreground="blue",
             width=13,
             relief="groove"
         )
         self.connect_label.grid(row=row, column=col, padx=5, pady=5)
 
-        # Error message wide field
+        # Elapsed time
         row += 1 ; col = 0
-        ttk.Label(section, text="Message:").grid(row=row, column=col, sticky="e", **pad)
+        ttk.Label(section, textvariable=self.time_var, font=("Arial", 14)).grid(row=row, column=col)
+
+        # Error message wide field
         col += 1
-        self.message_label = ttk.Label(section, textvariable=self.message_var, foreground= "green")
-        self.message_label.grid( row=row, column=col,columnspan=2, sticky="w", **pad)
+        self.message_label = tk.Label(section,
+                            textvariable=self.message_var,
+                            foreground= "blue",
+                            font=("Arial", 12, "bold")
+        )
+        self.message_label.grid( row=row, column=col,columnspan=3, sticky="w", **pad)
 
         # -------NEW SECTION-------------------------------------------------------------------------
         section_row +=1
@@ -378,8 +382,9 @@ class ItecApp(tk.Tk):
             self.step_ramp_vars.append(ramp_var)
             self.step_duration_vars.append(dur_var)
             color = self.cycle_program.colors[idx]
-            tk.Entry(section, width=10, font=("TkDefaultFont", 10, "bold"),
-                     textvariable=name_var,background=color,foreground="white").grid(row = row , column=col)
+            name_label =tk.Entry(section, width=10, font=("TkDefaultFont", 10, "bold"), textvariable=name_var,background=color,foreground="white")
+            name_label.grid(row = row , column=col)
+            self.name_labels.append(name_label)
             tk.Entry(section, width=10, font=("TkDefaultFont", 10, "bold"),
                      textvariable=volt_var).grid(row = row , column=col+1)
             tk.Entry(section, width=10, font=("TkDefaultFont", 10, "bold"),
@@ -415,21 +420,6 @@ class ItecApp(tk.Tk):
         ).grid(row=row, column=col, sticky="we", **pad)
 
 
-        row +=1 ; col = 0
-        ttk.Checkbutton(
-            section,
-            text="Enable External Control",
-            variable=self.external_enabled,
-            command=self.on_toggle_external_control,
-        ).grid(row=row, column=col, columnspan=3, sticky="w", padx=5, pady=5)
-        col +=2
-        ttk.Checkbutton(
-            section,
-            text="Enable Cycles in work",
-            variable=self.external_enabled,
-            command=self.on_toggle_external_control,
-        ).grid(row=row, column=col, columnspan=3, sticky="w", padx=5, pady=5)
-
 
     # --- Polling loop ---
 #    def enable_external_control(self):
@@ -439,6 +429,7 @@ class ItecApp(tk.Tk):
     def _restart_polling(self):
         msg = "Polling in progress" # never get here
         self.message_var.set(msg)
+        self.message_label.config(foreground="green")
         print(msg)
         if THREADED_ENABLED:
             self.poll_gen += 1 # kills previous threads
@@ -458,6 +449,7 @@ class ItecApp(tk.Tk):
         if not label:
             msg = "No ITEC selected"
             self.message_var.set(msg)
+            self.message_label.config(foreground="red")
             print(msg)
             return
         driver = self.control.drivers[label]
@@ -488,6 +480,10 @@ class ItecApp(tk.Tk):
             self.outp_var.set("ON")
         else:
             self.outp_var.set("OFF")
+        #update status
+        msg = "Settings Updated"
+        self.message_var.set(msg)
+        self.message_label.config(foreground="blue")
 
     # --- not used? ----
     def update_remote_indicator(self, is_remote):
@@ -620,8 +616,9 @@ class ItecApp(tk.Tk):
 
     # -------- Event handlers -------
     def on_connect(self):
-        port = self.port_var.get()
-        self.on_connect_port(port)
+        if self.external_enabled:
+            port = self.port_var.get()
+            self.on_connect_port(port)
         label = self.active_itec
         if not label:
             msg = "No ITEC selected"
@@ -669,7 +666,7 @@ class ItecApp(tk.Tk):
             pass
         msg = "Polling stopped"
         self.message_var.set(msg)
-        self.message_label.config(foreground="green")
+        self.message_label.config(foreground="blue")
         print(msg)
 
         self.conn_state_var.set("Disconnected")
@@ -677,8 +674,6 @@ class ItecApp(tk.Tk):
 
     def on_itec_changed(self, event=None):
         new_label = self.itec_var.get()  # <-- get from dropdown, not self.active_itec
-        self.poll_gen += 1
-
         # Ignore placeholder
         if new_label == "Select ITEC…":
             self.active_itec = None
@@ -795,6 +790,8 @@ class ItecApp(tk.Tk):
         self.cycle_is_running = False
         self.state_name_var.set("Stopped")
         self.state_name_label.config(foreground="red", background="white")
+        self.message_var.set("Cycler stopped")
+        self.message_label.config(foreground="red")
         self.cycler.cycle_halt()
 
     # ------------- load and save cycle program functions ------------------------------
@@ -820,7 +817,9 @@ class ItecApp(tk.Tk):
 
     def update_cycle_gui_fields(self):
         for idx, step in enumerate(self.cycle_program.steps):
+            color = self.cycle_program.colors[idx]
             self.step_name_vars[idx].set(step.name)
+            self.name_labels[idx].config(background= color)
             self.step_voltage_vars[idx].set(step.target_voltage)
             self.step_ramp_vars[idx].set(step.ramp_rate)
             self.step_duration_vars[idx].set(step.duration_s)

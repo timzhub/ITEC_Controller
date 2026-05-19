@@ -19,10 +19,10 @@ STATE_NEXT_CYCLE=  3
 STATE_HALT = 4
 
 class Cycler:
-    def __init__(self, cycle: "CycleProgram", control: "ControlManager", state: "StateVars"):
+    def __init__(self, cycle: "CycleProgram", control: "ControlManager"):
         self.cycle = cycle
         self.control = control
-        self.state = state # <-- shared, not private
+        self.state = StateVars()
         self.Dwell_Time = 0
         self.Ramp_Rate = 0.25
         self.NumCycles = 0
@@ -34,13 +34,13 @@ class Cycler:
     def cycle_start(self):
         #self.NumCycles = self.state.NumCycles
         # debug = True
-        debug = False
+        debug = True
         if debug:
             print("\n===== DEBUG: cycle_start() =====")
 
             print("Cycler ID:", id(self))
             print("CycleProgram ID:", id(self.cycle))
-            print("StateVars:", vars(self.state))
+            print("cycle start enter: StateVars:", vars(self.state))
             print("Steps inside Cycler:")
             for i, s in enumerate(self.cycle.steps):
                 print(f"  Step {i}: name={s.name},"
@@ -59,28 +59,29 @@ class Cycler:
 
         step = self.cycle.steps[0]
         print("CYCLE:", 0, step.name, step.target_voltage, step.ramp_rate, step.duration_s)
-        self.state.Name = self.cycle.steps[0].name
-        self.state.Start_Voltage = self.cycle.steps[0].target_voltage
-        self.state.Start_Ramp_Rate = self.cycle.steps[0].ramp_rate
-        self.state.Start_Dwell_Time = self.cycle.steps[0].duration_s
-
-        Vtarg = self.cycle.steps[0].target_voltage
-        #Vtarg = self.state.Start_Voltage
-        print(f"Setting target at cycle start to {Vtarg}")
-        ramp_rate = self.cycle.steps[0].ramp_rate
-        self.control.start_ramp(Vtarg, ramp_rate)  # write to VTEC driver
+        self.state.Name = step.name
+        Vtarg = step.target_voltage
+        self.state.Start_Voltage = Vtarg
+        ramp_rate = step.ramp_rate
+        self.state.Start_Ramp_Rate = ramp_rate
+        self.state.Start_Dwell_Time = step.duration_s
+        self.state.Target_Dwell_Time = step.duration_s
         self.state.Time_Start = time.time()  # s/b a float
         self.ElapsedT = 0
+        self.control.start_ramp(Vtarg, ramp_rate)  # write to VTEC driver
+
         self.state.State_num = STATE_RAMP
         self.IsRunning = True
         print(f"Start: Cycles:{self.NumCycles}")
-        #print("START cycler id:", id(self))
+        print("cycle start now: StateVars:", vars(self.state))
 
     def cycle_halt(self):
         print(f"User Halted at:{self.NumCycles} Cycle")
+        self.control.stop_ramp()
         self.state.State_num = STATE_HALT
 
     def get_time_remaining(self) -> float :
+        self.ElapsedT = time.time() - self.state.Time_Start
         trem =  self.state.Target_Dwell_Time - self.ElapsedT
         if trem <= 0: trem = 0
         return trem
@@ -109,7 +110,7 @@ class Cycler:
                     #print("Cycler: RAMP --> NEXT")
                     self.state.State_num = STATE_NEXT_CYCLE
                     self.state.Time_Start = time.time()  # s/b a float
-            return
+                return
 
         if self.state.State_num == STATE_NEXT_CYCLE:
             # Load next cycle and decrement cycle counter

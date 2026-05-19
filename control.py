@@ -113,6 +113,9 @@ class ControlManager:
         self.ramp_active = True
         print(f"Ramp target: {V_target}")
 
+    def stop_ramp(self):
+        self.ramp_active = False
+        self.driver.go_local()
     # ------------------------------------------------------------
     # COMMANDS
     # ------------------------------------------------------------
