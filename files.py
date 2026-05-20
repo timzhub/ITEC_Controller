@@ -2,6 +2,7 @@
 import os
 import json
 from data_classes import ConfigData, ConfigLimits
+from data_classes import CycleStep, CycleProgram
 
 CONFIG_DIR = "configs"
 
@@ -79,9 +80,6 @@ def save_config(label: str, cfg: ConfigData) -> None:
     with open(path, "w") as f:
         json.dump(data, f, indent=4)
 
-import json
-import os
-from data_classes import CycleStep, CycleProgram
 
 # ---------------------------------------------------------
 # LOAD CYCLE PROGRAM FROM JSON

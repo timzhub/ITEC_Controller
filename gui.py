@@ -7,6 +7,7 @@ from tkinter import filedialog
 import math # to detect "nan" values
 import time
 import threading
+from pathlib import Path
 import files
 from control import ControlManager
 from data_classes import StateVars, CycleProgram, CycleStep
@@ -17,13 +18,14 @@ POLL_MS = 1000  # mSecs
 INTERMSG_DELAY = 0.2 # secs
 THREADED_ENABLED = False
 
-REVISION = "REV(1.2.9)"
+REVISION = "REV(1.3.0)"
 #1.1.1 improved poll worker to handle errors
 #1.2.0 added JSON load of cycles
 #1.2.4 not threaded
 #1.2.6 crash recovery fix on _query failure
 #1.2.8 added server-port interface w/external enable
 #1.2.9 cycle stopper and messages updated
+#1.3.0 Json file load visible on gui (working and tested as non server at this point)
 
 class ItecApp(tk.Tk):
     def __init__(self, control: ControlManager):
@@ -119,7 +121,7 @@ class ItecApp(tk.Tk):
         self.cyclenum_var =  tk.StringVar(value="Cycle:0")
         self.cycle_is_running = False
         self.subcycle = -1
-
+        self.cycle_file_var = tk.StringVar(value="NOT LOADED")
         # Create lists to hold the StringVars for each cycle step
         self.step_name_vars = []
         self.name_labels = []
@@ -340,6 +342,12 @@ class ItecApp(tk.Tk):
         # ACTIVE State Name
         row = 0
         col = 0
+        ttk.Label(section,
+                  textvariable=self.cycle_file_var,
+                  font=("Arial", 12)
+                  ).grid(pady=5, row=row, column=col, columnspan=4)
+
+        row += 1
         self.state_name_label = ttk.Label(
             section, textvariable=self.state_name_var,
             width=10, font=("Arial", 10),
@@ -371,7 +379,7 @@ class ItecApp(tk.Tk):
             )
 
         col = 0
-        row = 2
+        row = 3
         for idx, step in enumerate(self.cycle_program.steps):
             name_var = tk.StringVar(value=step.name)
             volt_var = tk.StringVar(value=str(step.target_voltage))
@@ -429,7 +437,7 @@ class ItecApp(tk.Tk):
     def _restart_polling(self):
         msg = "Polling in progress" # never get here
         self.message_var.set(msg)
-        self.message_label.config(foreground="green")
+        self.message_label.config(foreground="blue")
         print(msg)
         if THREADED_ENABLED:
             self.poll_gen += 1 # kills previous threads
@@ -555,6 +563,7 @@ class ItecApp(tk.Tk):
             color = self.cycle_program.colors[this_subcycle]
             self.state_name_label.config(background =color)
             Vtarg = self.cycle_program.steps[this_subcycle].target_voltage
+            self.message_label.config(foreground="green")
             self.message_var.set(f"ACTIVE: {self.cyclenum_var.get()}, Target: {Vtarg} V")
 
     def stop_ramp(self):
@@ -666,7 +675,7 @@ class ItecApp(tk.Tk):
             pass
         msg = "Polling stopped"
         self.message_var.set(msg)
-        self.message_label.config(foreground="blue")
+        self.message_label.config(foreground="red")
         print(msg)
 
         self.conn_state_var.set("Disconnected")
@@ -687,7 +696,7 @@ class ItecApp(tk.Tk):
                 try:
                     old_driver.disconnect()
                     self.conn_state_var.set("Disconnected")
-                    self.connect_label.configure(foreground="red")
+                    self.connect_label.configure(foreground="blue")
                 except Exception as e:
                     msg = "DISCONNECT ERROR"
                     self.message_var.set(msg)
@@ -790,8 +799,8 @@ class ItecApp(tk.Tk):
         self.cycle_is_running = False
         self.state_name_var.set("Stopped")
         self.state_name_label.config(foreground="red", background="white")
-        self.message_var.set("Cycler stopped")
-        self.message_label.config(foreground="red")
+        self.message_var.set("Cycler Stopped")
+        self.message_label.config(foreground="blue")
         self.cycler.cycle_halt()
 
     # ------------- load and save cycle program functions ------------------------------
@@ -831,9 +840,11 @@ class ItecApp(tk.Tk):
         )
         if not path:
             return
+        fname = Path(path).name
+        self.cycle_file_var.set(fname)
         program = files.load_cycle_program(path)
         if program is None:
-            self.message_var.set("Failed to load cycle file")
+            self.message_var.set(f"{fname}Failed to load")
             self.message_label.config(foreground="red")
             return
         # Replace the existing program
@@ -845,7 +856,7 @@ class ItecApp(tk.Tk):
         # Push values into GUI fields
         self.update_cycle_gui_fields()
         self.update_idletasks() # force updatE
-        self.message_var.set("Cycle loaded")
+        self.message_var.set(f"{self.cycle_file_var.get()} loaded")
         self.message_label.config(foreground="green")
         #print("AFTER LOAD:", [(s.name, s.target_voltage) for s in self.cycle_program.steps])
 
@@ -857,6 +868,8 @@ class ItecApp(tk.Tk):
         )
         if not path:
             return
+        fname = Path(path).name
+        self.cycle_file_var.set(fname)
         # Pull GUI values into the program object
         self.fetch_cycle_data()
         self.cycler.cycle = self.cycle_program  # ← keep Cycler in sync

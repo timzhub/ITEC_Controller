@@ -77,7 +77,6 @@ class Cycler:
 
     def cycle_halt(self):
         print(f"User Halted at:{self.NumCycles} Cycle")
-        self.control.stop_ramp()
         self.state.State_num = STATE_HALT
 
     def get_time_remaining(self) -> float :
@@ -144,5 +143,6 @@ class Cycler:
 
         if self.state.State_num == STATE_HALT:
             print("Cycler: HALTED")
+            self.control.stop_ramp()
             self.IsRunning = False
             return
