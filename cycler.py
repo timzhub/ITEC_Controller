@@ -142,7 +142,7 @@ class Cycler:
             self.control.start_ramp(Vtarg,ramp_rate) # write to VTEC
 
         if self.state.State_num == STATE_HALT:
-            print("Cycler: HALTED")
+            print("Cycler: HALTED, DEBUG: stop ramp called")
             self.control.stop_ramp()
             self.IsRunning = False
             return

@@ -18,14 +18,11 @@ POLL_MS = 1000  # mSecs
 INTERMSG_DELAY = 0.2 # secs
 THREADED_ENABLED = False
 
-REVISION = "REV(1.3.0)"
-#1.1.1 improved poll worker to handle errors
-#1.2.0 added JSON load of cycles
-#1.2.4 not threaded
-#1.2.6 crash recovery fix on _query failure
-#1.2.8 added server-port interface w/external enable
-#1.2.9 cycle stopper and messages updated
-#1.3.0 Json file load visible on gui (working and tested as non server at this point)
+
+from version import Version
+#-------------------------------------------------------------------
+# see version.py
+#-------------------------------------------------------------------
 
 class ItecApp(tk.Tk):
     def __init__(self, control: ControlManager):
@@ -42,7 +39,7 @@ class ItecApp(tk.Tk):
 
         self.active_itec = list(self.control.itec_map.keys())[1]   # default selection
 
-        self.title("Single ITEC Controller: "+REVISION)
+        self.title("Single ITEC Controller: "+Version.revision)
         self.resizable(False, False)
 
         # Global default font stays unchanged
@@ -787,16 +784,19 @@ class ItecApp(tk.Tk):
     def on_run_cycle(self):
         print("on_run_cycle")
         self.cycle_is_running = True
+        self.ramp_enabled.set(True)
         self.subcycle = -1
         self.fetch_cycle_data()
-        print("BEFORE RUN:", [(s.name, s.target_voltage) for s in self.cycle_program.steps])
+        #print("DEBUG: BEFORE RUN:", [(s.name, s.target_voltage) for s in self.cycle_program.steps])
         self.cycler.cycle_start()
         self.state_name_label.config(foreground="white", background="blue")
 
     def on_stop_cycle(self):
         print("on_stop_cycle")
-        self.subcycle = -1
         self.cycle_is_running = False
+        self.ramp_enabled.set(False)
+        self.control.stop_ramp() # kill the ramp if running so cycle terminates immediately
+        self.subcycle = -1
         self.state_name_var.set("Stopped")
         self.state_name_label.config(foreground="red", background="white")
         self.message_var.set("Cycler Stopped")
