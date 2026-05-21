@@ -32,6 +32,7 @@ class ControlManager:
 
         self.load_for_active()
         self.vs = 12.0 # Vset local
+        self.target_reached = False
 
     # ------------------------------------------------------------
     # JSON CONFIG HANDLING (per‑ITEC)
@@ -84,6 +85,7 @@ class ControlManager:
             step = -step
 
         next_v = Vset_now + step
+        self.target_reached = False
 
         # Clamp overshoot
         if (step > 0 and next_v > target) or (step < 0 and next_v < target):
@@ -100,7 +102,9 @@ class ControlManager:
 
         # Stop when done
         if next_v == target:
+            self.target_reached = True
             self.ramp_active = False
+            print("Target reached")
 
     def start_ramp(self, V_target, ramp_rate):
         # Force REMOTE mode for exclusive control
