@@ -218,37 +218,22 @@ class ControlManager:
                         self.gui.after(0, self.gui.on_toggle_output)
                         conn.sendall(b"OK\n")
 
-                    # -------------------------
-                    # COMMAND: READ VALUES
-                    # -------------------------
                     elif cmd == "READ":
                         v, i, p, vs = self.gui.readvalues()
-                        msg = f"{v},{i},{p},{vs}\n"
+                        msg = f"{v:.3f},{i:.3f},{p:.3f},{vs:.3f}\n"
                         conn.sendall(msg.encode())
 
-                    # -------------------------
-                    # COMMAND: CYCLE NUMBER
-                    # -------------------------
                     elif cmd == "CYCLE":
                         cycle_num = self.gui.cycle_num
-                        conn.sendall(f"{cycle_num}\n".encode())
-
-                    # -------------------------
-                    # COMMAND: SUBCYCLE NUMBER
-                    # -------------------------
-                    elif cmd == "SUBCYCLE":
                         sub = self.gui.subcycle
-                        conn.sendall(f"{sub}\n".encode())
-                        
-                    elif cmd == "STATUS":
+                        conn.sendall(f"{cycle_num}.{sub}\n".encode())
+
+                    elif cmd == "READALL":
                         v, i, p, vs = self.gui.readvalues()
                         cycle = self.gui.cycle_num
                         sub = self.gui.subcycle
-                        msg = f"{v},{i},{p},{vs},{cycle}.{sub}\n"
+                        msg = f"{v:.3f},{i:.3f},{p:.3f},{vs:.3f},{cycle}.{sub}\n"
                         conn.sendall(msg.encode())
-                    # -------------------------
-                    # UNKNOWN COMMAND
-                    # -------------------------
                     else:
                         conn.sendall(b"ERR:UNKNOWN\n")
                     #"""
