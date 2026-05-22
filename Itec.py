@@ -94,12 +94,6 @@ class ItecDriver:
             self.connected = False
             return False  # 🔥 DO NOT RAISE
 
-    def old_ensure_connected(self):
-        if not self.connected or self.sock is None:
-            self.connect()
-        if not self.connected or self.sock is None:
-            raise RuntimeError(f"[ITEC {self.name}] Not connected")
-
     # ---------- SCPI send/query helpers ----------
     def _send(self, cmd: str):
         """Send a SCPI command without expecting a reply."""
@@ -174,53 +168,6 @@ class ItecDriver:
                     self.sock = None
                     self.connected = False
                     return "nan"
-    def _oldquery(self, cmd: str) -> str:
-        """
-        Send a SCPI command and return a single-line response.
-        Thread-safe and auto-reconnecting.
-        """
-        with self.lock:
-            self._ensure_connected()
-            try:
-                data = (cmd + "\n").encode()
-                self.sock.sendall(data)
- #               self.sock.sendall(b"*OPC?\n") # wait for compete
-                resp = self._recv_line()
-                return resp
-            except Exception as e:
-                print(f"[ITEC {self.name}] Query failed:", e)
-
-                # Drop socket
-                try:
-                    self.sock.close()
-                except Exception:
-                    pass
-                self.sock = None
-                self.connected = False
-
-                # Retry once
-                time.sleep(TCP_RETRY_DELAY)
-                try:
-                    self._ensure_connected()
-                    data = (cmd + "\n").encode()
-                    self.sock.sendall(data)
-#                    self.sock.sendall(b"*OPC?\n")  # wait for compete
-                    resp = self._recv_line()
-                    return resp
-                except Exception as e2:
-                    print(f"[ITEC {self.name}] Query retry failed:", e2)
-
-                    # Drop socket again
-                    try:
-                        self.sock.close()
-                    except Exception:
-                        pass
-                    self.sock = None
-                    self.connected = False
-
-                    # *** KEY CHANGE: DO NOT RAISE ***
-                    # Return a sentinel so read_*() can convert to float('nan')
-                    return "nan"    # ---------- Convenience methods ----------
 
     def wait_opc(self):
         """Send *OPC? and wait for the instrument to report completion."""

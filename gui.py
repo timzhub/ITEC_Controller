@@ -27,14 +27,14 @@ from version import Version
 class ItecApp(tk.Tk):
     def __init__(self, control: ControlManager):
         super().__init__()
-        self.cycle_program = CycleProgram()
-        self.step = {}
 #        self.geometry("450x550")
         self.control = control
+        self.control.gui = self   # allow control to disable external control
         self.state_vars = StateVars()
+        self.cycle_program = CycleProgram()
+        self.step = {}
         self.cycler = Cycler(self.cycle_program, self.control)
 
-        self.control.gui = self   # allow control to disable external control
         self.protocol("WM_DELETE_WINDOW", self.on_exit)
 
         self.active_itec = list(self.control.itec_map.keys())[1]   # default selection
@@ -54,7 +54,6 @@ class ItecApp(tk.Tk):
         self.external_enabled = tk.BooleanVar(value=False)
         self.external_watcher = None
         self.sock = None
-        self.server_socket = None
 
         self._build_vars()
         self._build_widgets()
@@ -118,6 +117,7 @@ class ItecApp(tk.Tk):
         self.cyclenum_var =  tk.StringVar(value="Cycle:0")
         self.cycle_is_running = False
         self.subcycle = -1
+        self.cycle_num = 0
         self.cycle_file_var = tk.StringVar(value="NOT LOADED")
         # Create lists to hold the StringVars for each cycle step
         self.step_name_vars = []
@@ -515,8 +515,7 @@ class ItecApp(tk.Tk):
                 self.message_label.config(foreground="red")
                 print("DEBUG: Nans active.. issuing reconnection")
                 self.on_connect()
-
-    def _poll(self):
+    def readvalues(self):
         driver = self.control.drivers[self.active_itec]
         # Safe defaults
         v = i = p = vs = float('nan')
@@ -525,6 +524,15 @@ class ItecApp(tk.Tk):
             i = driver.read_current()
             p = v * i
             vs = self.control.get_last_Vset()
+        finally:
+            return v, i, p, vs
+
+    def _poll(self):
+        driver = self.control.drivers[self.active_itec]
+        # Safe defaults
+        v = i = p = vs = float('nan')
+        try:
+           v, i, p, vs = self.readvalues()
         except Exception as e:
             print("Poll error:", e)
         self._update_gui_from_poll(v, i, p, vs)
@@ -555,7 +563,8 @@ class ItecApp(tk.Tk):
         this_subcycle = self.cycler.get_subcycle_number()
         if self.subcycle != this_subcycle:
             self.subcycle = this_subcycle
-            cycle_num = self.cycler.get_cycles()
+            self.cycle_num = self.cycler.get_cycles()
+            cycle_num = self.cycle_num
             self.cyclenum_var.set(f"Cycles:{cycle_num}.{this_subcycle}")
             cycle_name = self.cycler.get_subcycle_name()
             self.state_name_var.set(cycle_name)
@@ -568,65 +577,11 @@ class ItecApp(tk.Tk):
     def stop_ramp(self):
         self.control.ramp_active = False
 
-    def start_server(self, port):
-        print("DEBUG: starting server on port", port)
-
-        self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.server_socket.bind(("0.0.0.0", port))
-        self.server_socket.listen(5)
-
-        threading.Thread(
-            target=self._server_thread,
-            daemon=True
-        ).start()
-
-    def _server_thread(self):
-        self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.server_socket.bind(("0.0.0.0", self.server_port))
-        self.server_socket.listen(5)
-
-        print(f"[SERVER] Listening on port {self.server_port}")
-
-        while True:
-            conn, addr = self.server_socket.accept()
-            print(f"[SERVER] Client connected: {addr}")
-
-            threading.Thread(
-                target=self._client_handler,
-                args=(conn,),
-                daemon=True
-            ).start()
-
-    def on_connect_port(self, port):
-        """
-        Start the server listener on the selected port (5001 or 5002).
-        This does NOT connect to anything — it opens a listening socket.
-        """
-        try:
-            print("DEBUG: starting server listener on port", port)
-
-            self.server_port = port
-
-            # Start background server thread
-            threading.Thread(
-                target=self._server_thread,
-                daemon=True
-            ).start()
-
-            print("Server listener started on port", port)
-            return True
-
-        except Exception as e:
-            print("Server start failed:", e)
-            return False
-
     # -------- Event handlers -------
     def on_connect(self):
         if self.external_enabled:
             port = self.port_var.get()
-            self.on_connect_port(port)
+            self.control.on_connect_port(port)
         label = self.active_itec
         if not label:
             msg = "No ITEC selected"

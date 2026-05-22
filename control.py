@@ -6,14 +6,16 @@ from typing import Dict, Optional
 
 from Itec import ItecDriver, ItecSim
 from files import load_config, save_config
-
 import time
-
+import socket
+import threading
 
 class ControlManager:
     def __init__(self, itec_map: Dict[str, str]):
         # Map of label -> IP address
+        self.server_port = None
         self.itec_map = itec_map
+        self.gui = None
 
         # One driver per ITEC, keyed by label
         self.drivers: Dict[str, ItecDriver] = {
@@ -33,6 +35,7 @@ class ControlManager:
         self.load_for_active()
         self.vs = 12.0 # Vset local
         self.target_reached = False
+        self.server_socket = None
 
     # ------------------------------------------------------------
     # JSON CONFIG HANDLING (per‑ITEC)
@@ -174,3 +177,121 @@ class ControlManager:
 
     def get_ramp_active(self):
         return self.ramp_active
+
+    #----------------------------------------------------------------------------
+    #  Server FUNCTIONS
+    #----------------------------------------------------------------------------
+    def _client_handler(self, conn):
+        """
+        Handles a single client connection.
+        Runs in its own thread.
+        """
+        try:
+            with conn:
+                while True:
+                    data = conn.recv(1024)
+                    if not data:
+                        break
+                    cmd = data.decode().strip().upper()
+                    print(f"[SERVER] Received: {cmd}")
+
+                    #"""
+                    # -------------------------
+                    # COMMAND: START CYCLER
+                    # -------------------------
+                    if cmd == "START":
+                        self.gui.after(0, self.gui.on_run_cycle)
+                        conn.sendall(b"OK\n")
+
+                    # -------------------------
+                    # COMMAND: STOP CYCLER
+                    # -------------------------
+                    elif cmd == "STOP":
+                        self.gui.after(0, self.gui.on_stop_cycle)
+                        conn.sendall(b"OK\n")
+
+                    # -------------------------
+                    # COMMAND: TOGGLE OUTPUT
+                    # -------------------------
+                    elif cmd == "TOGGLE":
+                        #self.toggle_output()
+                        self.gui.after(0, self.gui.on_toggle_output)
+                        conn.sendall(b"OK\n")
+
+                    # -------------------------
+                    # COMMAND: READ VALUES
+                    # -------------------------
+                    elif cmd == "READ":
+                        v, i, p, vs = self.gui.readvalues()
+                        msg = f"{v},{i},{p},{vs}\n"
+                        conn.sendall(msg.encode())
+
+                    # -------------------------
+                    # COMMAND: CYCLE NUMBER
+                    # -------------------------
+                    elif cmd == "CYCLE":
+                        cycle_num = self.gui.cycle_num
+                        conn.sendall(f"{cycle_num}\n".encode())
+
+                    # -------------------------
+                    # COMMAND: SUBCYCLE NUMBER
+                    # -------------------------
+                    elif cmd == "SUBCYCLE":
+                        sub = self.gui.subcycle
+                        conn.sendall(f"{sub}\n".encode())
+                        
+                    elif cmd == "STATUS":
+                        v, i, p, vs = self.gui.readvalues()
+                        cycle = self.gui.cycle_num
+                        sub = self.gui.subcycle
+                        msg = f"{v},{i},{p},{vs},{cycle}.{sub}\n"
+                        conn.sendall(msg.encode())
+                    # -------------------------
+                    # UNKNOWN COMMAND
+                    # -------------------------
+                    else:
+                        conn.sendall(b"ERR:UNKNOWN\n")
+                    #"""
+
+        except Exception as e:
+            print("[SERVER] Client handler error:", e)
+
+    def start_server(self, port):
+        self.server_port = port
+        self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.server_socket.bind(("0.0.0.0", port))
+        self.server_socket.listen(5)
+
+        threading.Thread(
+            target=self._server_thread,
+            args=(self.server_socket,),
+            daemon=True
+        ).start()
+        print(f"[SERVER] Listening on port {port}")
+
+    def _server_thread(self, server_socket):
+        while True:
+            conn, addr = server_socket.accept()
+            print(f"[SERVER] Client connected: {addr}")
+
+            threading.Thread(
+                target=self._client_handler,
+                args=(conn,),
+                daemon=True
+            ).start()
+
+    def on_connect_port(self, port):
+        """
+        Start the server listener on the selected port (5001 or 5002).
+        This does NOT connect to anything — it opens a listening socket.
+        """
+        try:
+            self.server_port = port
+            self.start_server(port)
+            return True
+
+        except Exception as e:
+            print("Server start failed:", e)
+            return False
+
