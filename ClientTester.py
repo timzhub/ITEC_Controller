@@ -2,7 +2,8 @@ import socket
 import tkinter as tk
 
 SERVER_IP = "127.0.0.1"     # or the IP of the machine running your server
-SERVER_PORT = 5002          # whichever port you started
+SERVER_PORT2 = 5002          # whichever port you started
+SERVER_PORT1 = 5001          # whichever port you started
 
 class SimpleStatusClient(tk.Tk):
     def __init__(self):
@@ -16,21 +17,27 @@ class SimpleStatusClient(tk.Tk):
     def get_status(self):
         try:
             # Create socket
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s.settimeout(2)
+            s1 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s2 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 
-            # Connect to server
-            s.connect((SERVER_IP, SERVER_PORT))
+            s1.settimeout(2)
+            s2.settimeout(2)
+
+            s1.connect((SERVER_IP, SERVER_PORT1))
+            s2.connect((SERVER_IP, SERVER_PORT2))
 
             # Send STATUS command
-            s.sendall(b"READALL\n")
-
+            s1.sendall(b"READALL\n")
             # Receive response
-            data = s.recv(1024).decode().strip()
+            data = s1.recv(1024).decode().strip()
+            print("STATUS RESPONSE1:", data)
 
-            print("STATUS RESPONSE:", data)
+            s2.sendall(b"READALL\n")
+            data = s2.recv(1024).decode().strip()
+            print("STATUS RESPONSE2:", data)
 
-            s.close()
+            s1.close()
+            s2.close()
 
         except Exception as e:
             print("Client error:", e)
