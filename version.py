@@ -1,4 +1,4 @@
-REVISION = "REV(1.3.2)"
+REVISION = "REV(1.3.3)"
 #1.1.1 improved poll worker to handle errors
 #1.2.0 added JSON load of cycles
 #1.2.4 not threaded
@@ -7,6 +7,6 @@ REVISION = "REV(1.3.2)"
 #1.2.9 cycle stopper and messages updated
 #1.3.0 Json file load visible on gui (working and tested as non server at this point)
 #1.3.1 fixed start/stop cycler
-#1.3.2 fixed start/stop cycler
+#1.3.2-3 fixed start/stop cycler
 class Version:
     revision: str = REVISION

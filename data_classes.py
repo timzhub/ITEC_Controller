@@ -46,6 +46,9 @@ class CycleProgram:
         CycleStep("Bottom",BOTTOM_V, BOTTOM_RAMP, BOTTOM_DWELL),
         CycleStep("End",   END_V,  END_RAMP, END_DWELL),
     ])
+    # These require white foreground for best visibility
+    # other colors may require black foreground
+    # such as cyan, magenta, yellow lightblue, pink, etc
     colors: List[str] = field(default_factory=lambda: [
         'green', 'blue', 'orange', 'red'
     ])

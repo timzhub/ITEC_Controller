@@ -73,7 +73,7 @@ class Cycler:
         self.state.State_num = STATE_RAMP
         self.IsRunning = True
         print(f"Start: Cycles:{self.NumCycles}")
-        print("cycle start now: StateVars:", vars(self.state))
+        #print("DEBUG: cycle start now: StateVars:", vars(self.state))
 
     def cycle_halt(self):
         print(f"User Halted at:{self.NumCycles} Cycle")

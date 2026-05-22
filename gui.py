@@ -336,18 +336,19 @@ class ItecApp(tk.Tk):
         row = 0 ; col = 0 # within this section
         # --------------------------------------------------------------------------------------
 
+        style = ("TkDefaultFont", 12, "bold")
         # ACTIVE State Name
         row = 0
         col = 0
         ttk.Label(section,
                   textvariable=self.cycle_file_var,
-                  font=("Arial", 12)
+                  font= style,
                   ).grid(pady=5, row=row, column=col, columnspan=4)
 
         row += 1
         self.state_name_label = ttk.Label(
             section, textvariable=self.state_name_var,
-            width=10, font=("Arial", 10),
+            width=14, font=style,
             foreground="white", background="black"
         )
         self.state_name_label.grid(pady=10, row=row, column=col)
@@ -357,7 +358,7 @@ class ItecApp(tk.Tk):
         col += 1
         ttk.Label(section,
                   textvariable=self.cyclenum_var,
-                  font=("Arial", 12)
+                  font=style
                   ).grid(pady=5, row=row, column=col)
 
         # Elapsed time
@@ -369,9 +370,9 @@ class ItecApp(tk.Tk):
 
         # Column headers
         row +=1
-        headers = ["Step", "Target_V (V)", "Ramp Rate (V/s)", "Duration (s)"]
+        headers = ["Step", "Target(V)", "Ramp(V/s)", "Duration(s)"]
         for col, text in enumerate(headers):
-            ttk.Label(section, text=text, font=("TkDefaultFont", 10, "bold")).grid(
+            ttk.Label(section, text=text, font=style).grid(
                 row=row, column=col, padx=5, pady=5
             )
 
@@ -387,14 +388,15 @@ class ItecApp(tk.Tk):
             self.step_ramp_vars.append(ramp_var)
             self.step_duration_vars.append(dur_var)
             color = self.cycle_program.colors[idx]
-            name_label =tk.Entry(section, width=10, font=("TkDefaultFont", 10, "bold"), textvariable=name_var,background=color,foreground="white")
-            name_label.grid(row = row , column=col)
+            name_label =tk.Entry(section, width=14, font=style,
+                    textvariable=name_var,background=color,foreground="black")
+            name_label.grid(row = row , column=col, **pad)
             self.name_labels.append(name_label)
-            tk.Entry(section, width=10, font=("TkDefaultFont", 10, "bold"),
+            tk.Entry(section, width=10, font=style,
                      textvariable=volt_var).grid(row = row , column=col+1)
-            tk.Entry(section, width=10, font=("TkDefaultFont", 10, "bold"),
+            tk.Entry(section, width=10, font=style,
                      textvariable=ramp_var).grid(row = row , column=col+2)
-            tk.Entry(section, width=10, font=("TkDefaultFont", 10, "bold"),
+            tk.Entry(section, width=10, font=style,
                      textvariable=dur_var).grid(row = row , column=col+3)
             row +=1
 
@@ -828,7 +830,7 @@ class ItecApp(tk.Tk):
         for idx, step in enumerate(self.cycle_program.steps):
             color = self.cycle_program.colors[idx]
             self.step_name_vars[idx].set(step.name)
-            self.name_labels[idx].config(background= color)
+            self.name_labels[idx].config(background= color,foreground="white")
             self.step_voltage_vars[idx].set(step.target_voltage)
             self.step_ramp_vars[idx].set(step.ramp_rate)
             self.step_duration_vars[idx].set(step.duration_s)
