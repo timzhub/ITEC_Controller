@@ -1,14 +1,13 @@
 # ITEC_Controller/control.py
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Dict, Optional
-
-from Itec import ItecDriver, ItecSim
-from files import load_config, save_config
 import time
 import socket
 import threading
+# local imports
+from Itec import ItecDriver, ItecSim
+from files import load_config, save_config
 
 class ControlManager:
     def __init__(self, itec_map: Dict[str, str]):
@@ -181,7 +180,95 @@ class ControlManager:
     #----------------------------------------------------------------------------
     #  Server FUNCTIONS
     #----------------------------------------------------------------------------
+    def _cmd_start(self):
+        self.gui.after(0, self.gui.on_run_cycle)
+
+    def _cmd_stop(self):
+        self.gui.after(0, self.gui.on_stop_cycle)
+
+    def _cmd_toggle(self):
+        self.gui.after(0, self.gui.on_toggle_output)
+
+    def _cmd_volt(self):
+        return f"{self.driver.read_voltage():.3f}"
+
+    def _cmd_amp(self):
+        return f"{self.driver.read_current():.3f}"
+
+    def _cmd_vset(self):
+        return f"{self.vs:.3f}"
+
+    def _cmd_vis(self):
+        v = self.driver.read_voltage()
+        i = self.driver.read_current()
+        p = v * i
+        vs = self.vs
+        return f"{v:.3f},{i:.3f},{p:.3f},{vs:.3f}"
+
+    def _cmd_cycle(self):
+        return f"{self.gui.cycle_num}.{self.gui.subcycle}"
+
+    def _cmd_all(self):
+        v = self.driver.read_voltage()
+        i = self.driver.read_current()
+        p = v * i
+        vs = self.vs
+        cycle = self.gui.cycle_num
+        sub = self.gui.subcycle
+        return f"{v:.3f},{i:.3f},{p:.3f},{vs:.3f},{cycle}.{sub}"
+
     def _client_handler(self, conn):
+        """
+        Handles a single client connection.
+        Runs in its own thread.
+        """
+        try:
+            with conn:
+                while True:
+                    data = conn.recv(1024)
+                    if not data:
+                        break
+
+                    cmd = data.decode().strip().upper()
+                    print(f"[SERVER] Received: {cmd}")
+
+                    # -------------------------
+                    # COMMAND DISPATCH  MAP
+                    # SEE data_classes.py for list if changing or editing names
+                    # -------------------------
+                    command_table = {
+                        "START": self._cmd_start,
+                        "STOP": self._cmd_stop,
+                        "TOGGLE": self._cmd_toggle,
+
+                        "?VOLT": self._cmd_volt,
+                        "?AMP": self._cmd_amp,
+                        "?VSET": self._cmd_vset,
+
+                        "?VIS": self._cmd_vis,
+                        "?ALL": self._cmd_all,
+                        "?CYCLE": self._cmd_cycle,
+                    }
+
+                    # -------------------------
+                    # DISPATCH
+                    # -------------------------
+                    if cmd in command_table:
+                        result = command_table[cmd]()
+
+                        # GUI actions return None → send OK
+                        if result is None:
+                            conn.sendall(b"OK\n")
+                        else:
+                            conn.sendall((str(result) + "\n").encode())
+
+                    else:
+                        conn.sendall(b"ERR:UNKNOWN\n")
+
+        except Exception as e:
+            print("[SERVER] Client handler error:", e)
+
+    def old_client_handler(self, conn):
         """
         Handles a single client connection.
         Runs in its own thread.
@@ -195,31 +282,39 @@ class ControlManager:
                     cmd = data.decode().strip().upper()
                     print(f"[SERVER] Received: {cmd}")
 
-                    #"""
-                    # -------------------------
-                    # COMMAND: START CYCLER
-                    # -------------------------
                     if cmd == "START":
                         self.gui.after(0, self.gui.on_run_cycle)
                         conn.sendall(b"OK\n")
 
-                    # -------------------------
-                    # COMMAND: STOP CYCLER
-                    # -------------------------
                     elif cmd == "STOP":
                         self.gui.after(0, self.gui.on_stop_cycle)
                         conn.sendall(b"OK\n")
 
-                    # -------------------------
-                    # COMMAND: TOGGLE OUTPUT
-                    # -------------------------
                     elif cmd == "TOGGLE":
                         #self.toggle_output()
                         self.gui.after(0, self.gui.on_toggle_output)
                         conn.sendall(b"OK\n")
 
-                    elif cmd == "READ":
-                        v, i, p, vs = self.gui.readvalues()
+                    elif cmd == "?VOLT":
+                        v = self.driver.read_voltage()
+                        msg = f"{v:.3f}"
+                        conn.sendall(msg.encode())
+
+                    elif cmd == "?AMP":
+                        i = self.driver.read_current()
+                        msg = f"{i:.3f}"
+                        conn.sendall(msg.encode())
+
+                    elif cmd == "?VSET":
+                        vs = self.vs
+                        msg = f"{vs:.3f}"
+                        conn.sendall(msg.encode())
+
+                    elif cmd == "?VIS":
+                        v = self.driver.read_voltage()
+                        i = self.driver.read_current()
+                        p = v * i
+                        vs = self.vs # the last one saved so its not read again
                         msg = f"{v:.3f},{i:.3f},{p:.3f},{vs:.3f}\n"
                         conn.sendall(msg.encode())
 
@@ -228,8 +323,11 @@ class ControlManager:
                         sub = self.gui.subcycle
                         conn.sendall(f"{cycle_num}.{sub}\n".encode())
 
-                    elif cmd == "READALL":
-                        v, i, p, vs = self.gui.readvalues()
+                    elif cmd == "?ALL":
+                        v = self.driver.read_voltage()
+                        i = self.driver.read_current()
+                        p = v * i
+                        vs = self.vs # the last one saved so its not read again
                         cycle = self.gui.cycle_num
                         sub = self.gui.subcycle
                         msg = f"{v:.3f},{i:.3f},{p:.3f},{vs:.3f},{cycle}.{sub}\n"

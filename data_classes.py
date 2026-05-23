@@ -1,6 +1,35 @@
 from dataclasses import dataclass, field
 from typing import List
 
+# ---------------------------------------------------------
+# Command definitions (shared by server + client)
+# ---------------------------------------------------------
+SERVER_IP = "127.0.0.1"   # shared default for all apps
+CLIENT_PORT1 = 5001
+CLIENT_PORT2 = 5002
+
+@dataclass(frozen=True)
+class Command:
+    name: str
+    description: str = ""
+    returns_value: bool = True
+
+
+COMMANDS: List[Command] = [
+    Command("START",  "Begin cycle", returns_value=False),
+    Command("STOP",   "Stop cycle",  returns_value=False),
+    Command("TOGGLE", "Toggle output", returns_value=False),
+    Command("?VOLT",  "Read voltage"),
+    Command("?AMP",   "Read current"),
+    Command("?VSET",  "Read last Vset"),
+    Command("?VIS",   "Voltage, current, power, Vset"),
+    Command("?ALL",   "All values + cycle info"),
+    Command("?CYCLE",  "Cycle.subcycle"),
+]
+
+# Convenience list for GUI button creation
+COMMAND_NAMES = [cmd.name for cmd in COMMANDS]
+
 @dataclass
 class StateVars:
     #-------- Configuration -------

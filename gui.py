@@ -6,13 +6,12 @@ from tkinter import messagebox
 from tkinter import filedialog
 import math # to detect "nan" values
 import time
-import threading
 from pathlib import Path
 import files
 from control import ControlManager
 from data_classes import StateVars, CycleProgram, CycleStep
 from cycler import Cycler
-import socket
+from data_classes import CLIENT_PORT1,CLIENT_PORT2
 
 POLL_MS = 1000  # mSecs
 INTERMSG_DELAY = 0.2 # secs
@@ -125,8 +124,8 @@ class ItecApp(tk.Tk):
         self.step_voltage_vars = []
         self.step_ramp_vars = []
         self.step_duration_vars = []
-        self.port_var = tk.IntVar(value=5001)
-        self.server_port = 5001
+        self.port_var = tk.IntVar(value=CLIENT_PORT1)
+# not used        self.server_port = CLIENT_PORT1
 
 
 
@@ -158,7 +157,7 @@ class ItecApp(tk.Tk):
             section,
             text="Port A",
             variable=self.port_var,
-            value=5001
+            value=CLIENT_PORT1
         ).grid(row=row, column=col, padx=5)
 
         col+=1
@@ -167,7 +166,7 @@ class ItecApp(tk.Tk):
             section,
             text="Port B",
             variable=self.port_var,
-            value=5002
+            value=CLIENT_PORT2
         ).grid(row=row, column=col, padx=5)
         # -----------------------------------------------------
         # External JSON Control Toggle
@@ -504,7 +503,6 @@ class ItecApp(tk.Tk):
         Runs on the Tkinter thread.
         Updates GUI variables and clock.
         """
-
         self.volt_var.set(f"{v:.4f}")
         self.curr_var.set(f"{i:.4f}")
         self.pow_var.set(f"{p:.4f}")
@@ -515,7 +513,8 @@ class ItecApp(tk.Tk):
                 self.message_label.config(foreground="red")
                 print("DEBUG: Nans active.. issuing reconnection")
                 self.on_connect()
-    def readvalues(self):
+
+    def read_values(self):
         driver = self.control.drivers[self.active_itec]
         # Safe defaults
         v = i = p = vs = float('nan')
@@ -532,7 +531,7 @@ class ItecApp(tk.Tk):
         # Safe defaults
         v = i = p = vs = float('nan')
         try:
-           v, i, p, vs = self.readvalues()
+           v, i, p, vs = self.read_values()
         except Exception as e:
             print("Poll error:", e)
         self._update_gui_from_poll(v, i, p, vs)
