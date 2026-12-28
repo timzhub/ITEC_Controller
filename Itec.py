@@ -2,11 +2,9 @@ import socket
 import threading
 import time
 import random
-from dataclasses import dataclass
 
 TCP_TIMEOUT = 0.3     # seconds – adjust as needed
 TCP_RETRY_DELAY = 0.5  # seconds – delay before reconnect
-
 
 class ItecDriver:
     def __init__(self, host: str, port: int = 5025, name: str | None = None):
@@ -21,6 +19,7 @@ class ItecDriver:
 
     # ---------------------------------------------------------
     # SCPI COMMAND LIST for reference and possible usage
+    # These are here because they are specific to this driver only
     # ---------------------------------------------------------
     Spci_Command_dict = [
         ("*IDN?", "*IDN?"),

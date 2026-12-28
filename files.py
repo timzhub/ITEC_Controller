@@ -1,93 +1,17 @@
 # ITEC_Controller/files.py
 import os
+import re
 import json
-from data_classes import ConfigData, ConfigLimits
-from data_classes import CycleStep, CycleProgram
+from typing import Any
 
-CONFIG_DIR = "configs"
-
-
-def _sanitize_label(label: str) -> str:
-    """
-    Convert an ITEC label into a safe filename.
-    Example:
-        "ITEC #1 (201)" -> "ITEC_1_201"
-    """
-    safe = label.replace(" ", "_")
-    safe = safe.replace("#", "")
-    safe = safe.replace("(", "")
-    safe = safe.replace(")", "")
-    safe = safe.replace("/", "_")
-    return safe
-
-
-def _config_path(label: str) -> str:
-    """
-    Return the full path to the JSON file for this ITEC.
-    """
-    if not os.path.exists(CONFIG_DIR):
-        os.makedirs(CONFIG_DIR)
-
-    safe = _sanitize_label(label) #cleans up file name
-    return os.path.join(CONFIG_DIR, f"{safe}.json")
-
-
-def load_config(label: str) -> ConfigData:
-    """
-    Load the JSON config for the given ITEC label.
-    If the file does not exist, return a default config.
-    """
-
-    path = _config_path(label)
-
-    # If file does not exist → return default dataclass
-    if not os.path.exists(path):
-        return ConfigData()
-
-    try:
-        with open(path, "r") as f:
-            data = json.load(f)
-
-        cfg = ConfigData()
-
-        # Load limits
-        limits = data.get("limits", {})
-        cfg.limits = ConfigLimits(
-            v_min=limits.get("v_min"),
-            v_max=limits.get("v_max"),
-            i_min=limits.get("i_min"),
-            i_max=limits.get("i_max"),
-        )
-        return cfg
-
-    except Exception:
-        # Corrupt file → return defaults
-        return ConfigData()
-
-
-def save_config(label: str, cfg: ConfigData) -> None:
-    path = _config_path(label)
-
-    data = {
-        "limits": {
-            "v_min": cfg.limits.v_min,
-            "v_max": cfg.limits.v_max,
-            "i_min": cfg.limits.i_min,
-            "i_max": cfg.limits.i_max,
-        }
-    }
-
-    with open(path, "w") as f:
-        json.dump(data, f, indent=4)
+from data_classes import CycleStep, CycleProgram, ColorConfig
+from data_classes import DeviceConfig
 
 
 # ---------------------------------------------------------
-# LOAD CYCLE PROGRAM FROM JSON
+# LOAD/SAVE CYCLE PROGRAM FROM JSON
 # ---------------------------------------------------------
-# ---------------------------------------------------------
-# LOAD CYCLE PROGRAM FROM JSON
-# ---------------------------------------------------------
-def load_cycle_program(path: str) -> CycleProgram:
+def load_cycle_program(path: str) -> tuple[CycleProgram, Any] | None:
     if not os.path.exists(path):
         print(f"[CYCLE LOAD] File not found: {path}")
         return None
@@ -111,23 +35,21 @@ def load_cycle_program(path: str) -> CycleProgram:
             )
 
         # Pad to 4 steps if needed
-        while len(steps) < 4:
-            steps.append(CycleStep())
+        # ----- Load Config (NEW) -----
+        config_list = data.get("config", [{}])
+        config_dict = config_list[0] if config_list else {}
+        device_config = DeviceConfig(values=config_dict)
+        color_list = data["colorlist"]
+        print ("GOT",color_list)
+        return CycleProgram(steps=steps, config=device_config) , color_list
 
-        # ----- Load Colors -----
-        colors = data.get("colors", ['green', 'blue', 'orange', 'red'])
-
-        # Ensure colors is a flat list, not nested
-        if isinstance(colors, list) and len(colors) == 1 and isinstance(colors[0], list):
-            colors = colors[0]
-
-        return CycleProgram(steps=steps, colors=colors)
 
     except Exception as e:
         print("[CYCLE LOAD ERROR]", e)
         return None
 
 def save_cycle_program(path: str, program: CycleProgram):
+    color_list = ColorConfig()
     try:
         data = {
             "steps": [
@@ -139,7 +61,12 @@ def save_cycle_program(path: str, program: CycleProgram):
                 }
                 for step in program.steps
             ],
-            "colors": program.colors
+            # NEW: Save config dictionary
+            "config": [
+                program.config.values
+            ],
+            #COLOR LIST save here
+            "colorlist": color_list.colors
         }
 
         with open(path, "w") as f:
@@ -149,3 +76,79 @@ def save_cycle_program(path: str, program: CycleProgram):
 
     except Exception as e:
         print("[CYCLE SAVE ERROR]", e)
+
+# log file controls y
+def get_log_file_path(previous_path, filedialog):
+    """
+    Returns a new log file path using auto-incremented filename logic.
+    Uses previous_path to determine next index.
+    """
+    # --- INLINE auto-increment logic ---
+    if not previous_path:
+        directory = os.getcwd()
+        base = "log"
+        ext = ".txt"
+        index = 1
+    else:
+        directory, filename = os.path.split(previous_path)
+        base, ext = os.path.splitext(filename)
+
+        m = re.search(r"(.*?)(\d+)$", base)
+        if m:
+            base = m.group(1)
+            index = int(m.group(2)) + 1
+        else:
+            index = 1
+
+    default_filename = f"{base}{index:03d}{ext}"
+    default_path = os.path.join(directory, default_filename)
+
+    # --- File dialog ---
+    file_path = filedialog.asksaveasfilename(
+        title="Select Log File",
+        initialfile=os.path.basename(default_path),
+        initialdir=os.path.dirname(default_path),
+        defaultextension=".txt",
+        filetypes=[("Tab-delimited", "*.txt"), ("All Files", "*.*")]
+    )
+
+    return file_path
+
+
+def open_log_file(path):
+    """
+    Opens the log file and writes the header row.
+    Returns the file handle.
+            row = [
+            timestamp,
+            str(cycle_num),
+            state_name,
+            f"{v:.4f}",
+            f"{i:.4f}",
+            f"{p:.4f}",
+            f"{vs:.4f}",
+        ]
+
+
+    """
+    f = open(path, "w", newline="")
+    header = [
+        "Timestamp",
+        "TimeStamp",
+        "Cycle",
+        "State",
+        "Voltage",
+        "Current",
+        "Power",
+        "Vset"
+    ]
+    f.write("\t".join(header) + "\n")
+    return f
+
+
+def close_log_file(f):
+    """
+    Safely closes the log file.
+    """
+    if f:
+        f.close()

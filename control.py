@@ -7,7 +7,8 @@ import socket
 import threading
 # local imports
 from Itec import ItecDriver, ItecSim
-from files import load_config, save_config
+from data_classes import COMMANDS
+from itec_simulator import ItecSimulator
 
 class ControlManager:
     def __init__(self, itec_map: Dict[str, str]):
@@ -31,10 +32,19 @@ class ControlManager:
         self.ramp_Vtarg = None
         self.ramp_rate = 1.0  # V/s
 
-        self.load_for_active()
-        self.vs = 12.0 # Vset local
+        self.Vs = 12.0 # Vset local
+        self.Is = 80.0 # Vset local
+        self.Pon = False
+        self.settings = {
+            "Vs": self.Vs,
+            "Is": self.Is,
+            "Power_en": self.Pon,
+        }
         self.target_reached = False
         self.server_socket = None
+
+        # Local TCP simulator. While it runs, every connection goes to it.
+        self.simulator = ItecSimulator()
 
     # ------------------------------------------------------------
     # JSON CONFIG HANDLING (per‑ITEC)
@@ -49,22 +59,12 @@ class ControlManager:
         except:
             return False
 
-    def load_config(self) -> dict:
-        return load_config(self.active_itec)
-
-    def save_config(self) -> None:
-        save_config(self.active_itec, self.config)
-
-    def load_for_active(self) -> None:
-        self.config = self.load_config()
-
     # ------------------------------------------------------------
     # ITEC SELECTION
     # ------------------------------------------------------------
 
     def set_active_itec(self, label: str) -> None:
         self.active_itec = label
-        self.load_for_active()
 
     @property
     def driver(self) -> ItecDriver:
@@ -76,7 +76,7 @@ class ControlManager:
 
         try:
             Vset_now = self.driver.read_Vset()
-            self.vs = Vset_now
+            self.Vs = Vset_now
         except Exception:
             self.ramp_active = False
             return
@@ -143,33 +143,45 @@ class ControlManager:
         self.driver.disconnect()
 
     def read_settings(self):
-        Is = self.driver.read_Iset()
+        self.Is = self.driver.read_Iset()
         time.sleep(.2)
-        Vs = self.driver.read_Vset()
-        self.vs = Vs # save so it can be read back
+        self.Vs = self.driver.read_Vset()
         time.sleep(.2)
-        Pon = self.driver.read_power_en()
-        settings = {
-            "Vset": Vs,
-            "Iset": Is,
-            "Power_en": Pon,
+        self.Pon = self.driver.read_power_en()
+        self.settings = {
+            "Vs": self.Vs,
+            "Is": self.Is,
+            "Power_en": self.Pon,
         }
-        return settings
+        return self.settings
+
+    def any_connected(self) -> bool:
+        return any(d.connected for d in self.drivers.values())
+
+    def stop_simulator(self):
+        for driver in self.drivers.values():
+            if driver.connected:
+                driver.disconnect()
+        self.simulator.stop()
 
     def connect_to_itec(self, label):
         ip = self.itec_map[label]
 
-        if ip == "SIM":
+        if self.simulator.running:
+            print("connecting to simulator in place of:", label)
+            driver = ItecDriver(self.simulator.host, self.simulator.port, name="SIMULATOR")
+        elif ip == "SIM":
             print("Using simulated ITEC")
             driver = ItecSim()
         else:
+            print("connecting to:",ip)
             driver = ItecDriver(ip)
 
         self.drivers[label] = driver
         return driver.connect()
 
     def get_last_Vset(self) -> float:
-        return self.vs
+        return self.Vs
 
     def get_last_Vtarg(self):
         return self.ramp_Vtarg
@@ -196,26 +208,35 @@ class ControlManager:
         return f"{self.driver.read_current():.3f}"
 
     def _cmd_vset(self):
-        return f"{self.vs:.3f}"
+        return f"{self.Vs:.3f}"
+    def _cmd_settings(self):
+        return self.settings
 
     def _cmd_vis(self):
         v = self.driver.read_voltage()
         i = self.driver.read_current()
         p = v * i
-        vs = self.vs
+        vs = self.Vs
         return f"{v:.3f},{i:.3f},{p:.3f},{vs:.3f}"
 
     def _cmd_cycle(self):
         return f"{self.gui.cycle_num}.{self.gui.subcycle}"
 
+    def _cmd_name(self):
+        #todo needs work
+        return "no name"
+
     def _cmd_all(self):
         v = self.driver.read_voltage()
         i = self.driver.read_current()
         p = v * i
-        vs = self.vs
+        vs = self.Vs
         cycle = self.gui.cycle_num
         sub = self.gui.subcycle
         return f"{v:.3f},{i:.3f},{p:.3f},{vs:.3f},{cycle}.{sub}"
+
+    def build_command_table(self):
+        return {cmd.name: getattr(self, cmd.handler) for cmd in COMMANDS}
 
     def _client_handler(self, conn):
         """
@@ -230,25 +251,9 @@ class ControlManager:
                         break
 
                     cmd = data.decode().strip().upper()
-                    print(f"[SERVER] Received: {cmd}")
+                    # DEBUG print(f"[SERVER] Received: {cmd}")
 
-                    # -------------------------
-                    # COMMAND DISPATCH  MAP
-                    # SEE data_classes.py for list if changing or editing names
-                    # -------------------------
-                    command_table = {
-                        "START": self._cmd_start,
-                        "STOP": self._cmd_stop,
-                        "TOGGLE": self._cmd_toggle,
-
-                        "?VOLT": self._cmd_volt,
-                        "?AMP": self._cmd_amp,
-                        "?VSET": self._cmd_vset,
-
-                        "?VIS": self._cmd_vis,
-                        "?ALL": self._cmd_all,
-                        "?CYCLE": self._cmd_cycle,
-                    }
+                    command_table = self.build_command_table()
 
                     # -------------------------
                     # DISPATCH
@@ -264,77 +269,6 @@ class ControlManager:
 
                     else:
                         conn.sendall(b"ERR:UNKNOWN\n")
-
-        except Exception as e:
-            print("[SERVER] Client handler error:", e)
-
-    def old_client_handler(self, conn):
-        """
-        Handles a single client connection.
-        Runs in its own thread.
-        """
-        try:
-            with conn:
-                while True:
-                    data = conn.recv(1024)
-                    if not data:
-                        break
-                    cmd = data.decode().strip().upper()
-                    print(f"[SERVER] Received: {cmd}")
-
-                    if cmd == "START":
-                        self.gui.after(0, self.gui.on_run_cycle)
-                        conn.sendall(b"OK\n")
-
-                    elif cmd == "STOP":
-                        self.gui.after(0, self.gui.on_stop_cycle)
-                        conn.sendall(b"OK\n")
-
-                    elif cmd == "TOGGLE":
-                        #self.toggle_output()
-                        self.gui.after(0, self.gui.on_toggle_output)
-                        conn.sendall(b"OK\n")
-
-                    elif cmd == "?VOLT":
-                        v = self.driver.read_voltage()
-                        msg = f"{v:.3f}"
-                        conn.sendall(msg.encode())
-
-                    elif cmd == "?AMP":
-                        i = self.driver.read_current()
-                        msg = f"{i:.3f}"
-                        conn.sendall(msg.encode())
-
-                    elif cmd == "?VSET":
-                        vs = self.vs
-                        msg = f"{vs:.3f}"
-                        conn.sendall(msg.encode())
-
-                    elif cmd == "?VIS":
-                        v = self.driver.read_voltage()
-                        i = self.driver.read_current()
-                        p = v * i
-                        vs = self.vs # the last one saved so its not read again
-                        msg = f"{v:.3f},{i:.3f},{p:.3f},{vs:.3f}\n"
-                        conn.sendall(msg.encode())
-
-                    elif cmd == "CYCLE":
-                        cycle_num = self.gui.cycle_num
-                        sub = self.gui.subcycle
-                        conn.sendall(f"{cycle_num}.{sub}\n".encode())
-
-                    elif cmd == "?ALL":
-                        v = self.driver.read_voltage()
-                        i = self.driver.read_current()
-                        p = v * i
-                        vs = self.vs # the last one saved so its not read again
-                        cycle = self.gui.cycle_num
-                        sub = self.gui.subcycle
-                        msg = f"{v:.3f},{i:.3f},{p:.3f},{vs:.3f},{cycle}.{sub}\n"
-                        conn.sendall(msg.encode())
-                    else:
-                        conn.sendall(b"ERR:UNKNOWN\n")
-                    #"""
 
         except Exception as e:
             print("[SERVER] Client handler error:", e)
@@ -355,8 +289,9 @@ class ControlManager:
 
     def _server_thread(self, server_socket):
         while True:
+            port = self.server_port
             conn, addr = server_socket.accept()
-            print(f"[SERVER] Client connected: {addr}")
+            print(f"[SERVER] Client connected: {addr} port{port}")
 
             threading.Thread(
                 target=self._client_handler,
@@ -372,6 +307,7 @@ class ControlManager:
         try:
             self.server_port = port
             self.start_server(port)
+            print("connected to port:",port)
             return True
 
         except Exception as e:

@@ -17,10 +17,12 @@ class CommandClient(tk.Tk):
         self.port_var = tk.IntVar(value=CLIENT_PORT1)  # default Port A
 
         tk.Radiobutton(port_frame, text=f"Port A {CLIENT_PORT1}",
-                       variable=self.port_var, value=CLIENT_PORT1).pack(side="left", padx=10)
+                       variable=self.port_var,
+                       value=CLIENT_PORT1).pack(side="left", padx=10)
 
         tk.Radiobutton(port_frame, text=f"Port B {CLIENT_PORT2}",
-                       variable=self.port_var, value=CLIENT_PORT2).pack(side="left", padx=10)
+                       variable=self.port_var,
+                       value=CLIENT_PORT2).pack(side="left", padx=10)
 
         # -----------------------------
         # COMMAND BUTTONS + RESPONSE FIELDS
