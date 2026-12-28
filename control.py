@@ -180,6 +180,11 @@ class ControlManager:
         self.drivers[label] = driver
         return driver.connect()
 
+    def read_Vset(self) -> float:
+        """Read the actual setpoint from the ITEC and remember it."""
+        self.Vs = self.driver.read_Vset()
+        return self.Vs
+
     def get_last_Vset(self) -> float:
         return self.Vs
 

@@ -1,4 +1,4 @@
-REVISION = "REV(1.10.1)"
+REVISION = "REV(1.10.2)"
 #1.1.1 improved poll worker to handle errors
 #1.2.0 added JSON load of cycles
 #1.2.4 not threaded
@@ -18,5 +18,6 @@ REVISION = "REV(1.10.1)"
 #1.9.0 logging added
 #1.10.0 Started using Claude Code Here, added simulator
 #1.10.1 added OUTPUT IS OFF warning while a cycle runs
+#1.10.2 added live Vset readback to the realtime display
 class Version:
     revision: str = REVISION

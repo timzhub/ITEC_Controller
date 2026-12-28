@@ -110,7 +110,8 @@ class ItecApp(tk.Tk):
         self.pow_var = tk.StringVar(value="0.000000")
 
         self.outp_var = tk.StringVar(value="OFF")
-        self.vset_var = tk.StringVar(value="0.0")
+        self.vset_var = tk.StringVar(value="0.0")  # entry field, user editable
+        self.vset_live_var = tk.StringVar(value="0.000000")  # read back from the ITEC
 
         self.iset_pos_var = tk.StringVar()
         self.iset_neg_var = tk.StringVar()
@@ -280,6 +281,12 @@ class ItecApp(tk.Tk):
         ttk.Label(section, text="Voltage (V):", font=self.data_font).grid(row=row, column=col, sticky="e", **padxy)
         col += 1
         ttk.Label(section, textvariable=self.volt_var, font=self.data_font).grid(
+            row=row, column=col, sticky="w", **padxy
+        )
+        row +=1 ; col = 0
+        ttk.Label(section, text="Vset (V):", font=self.data_font).grid(row=row, column=col, sticky="e", **padxy)
+        col += 1
+        ttk.Label(section, textvariable=self.vset_live_var, font=self.data_font).grid(
             row=row, column=col, sticky="w", **padxy
         )
         row +=1 ; col = 0
@@ -570,6 +577,7 @@ class ItecApp(tk.Tk):
         Updates GUI variables and clock.
         """
         self.volt_var.set(f"{v:.4f}")
+        self.vset_live_var.set(f"{vs:.4f}")
         self.curr_var.set(f"{i:.4f}")
         self.pow_var.set(f"{p:.4f}")
         if self.cycle_is_running:
@@ -588,7 +596,7 @@ class ItecApp(tk.Tk):
             v = driver.read_voltage()
             i = driver.read_current()
             p = v * i
-            vs = self.control.get_last_Vset()
+            vs = self.control.read_Vset()
         finally:
             return v, i, p, vs
 
