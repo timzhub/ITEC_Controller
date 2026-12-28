@@ -51,6 +51,7 @@ class ItecApp(tk.Tk):
 
         self.cycle_is_running = False
         self.pause = False
+        self.output_off_warned = False   # "OUTPUT IS OFF" is showing
         # -------------------------------
         # External Control State
         # -------------------------------
@@ -652,7 +653,8 @@ class ItecApp(tk.Tk):
         trem = self.cycler.get_time_remaining()
         self.time_remaining_var.set(time.strftime("%H:%M:%S", time.gmtime(trem)))
         this_subcycle = self.cycler.get_subcycle_number()
-        if self.subcycle != this_subcycle: #update only on change
+        subcycle_changed = self.subcycle != this_subcycle
+        if subcycle_changed: #update only on change
             self.subcycle = this_subcycle
             self.cycle_num = self.cycler.get_cycles()
             cycle_num = self.cycle_num
@@ -666,10 +668,18 @@ class ItecApp(tk.Tk):
             self.state_name_label.config(background =color,foreground="black")
             print(f"{cycle_name} color:{color}")
 
-            targv = self.cycle_program.steps[this_subcycle].target_voltage
-            # update message field at top of gui
+        # update message field at top of gui
+        # RUN never switches the output on, so say so until the user does
+        driver = self.control.driver
+        if driver.connected and not driver.output_enable:
+            self.message_label.config(foreground="red")
+            self.message_var.set("OUTPUT IS OFF - press Toggle Output")
+            self.output_off_warned = True
+        elif subcycle_changed or self.output_off_warned:
+            self.output_off_warned = False
+            step = self.cycle_program.steps[this_subcycle]
             self.message_label.config(foreground="green")
-            self.message_var.set(f"ACTIVE: {cycle_subcycle_str},{cycle_name}, Target: {targv} V")
+            self.message_var.set(f"ACTIVE: Cycles:{self.cycle_num}.{this_subcycle},{step.name}, Target: {step.target_voltage} V")
 
     #def stop_ramp(self):
     #    self.control.ramp_active = False
